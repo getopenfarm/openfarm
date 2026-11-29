@@ -25,7 +25,7 @@ RUN dotnet run --project tools/provision-slicers -- \
     || echo "WARNING: Slicer provisioning failed or was incomplete — in-app slicing may be unavailable."
 # Headless CLI slicing never reads the GUI assets: HMS error tables, web views, images, translations (~0.14-0.32 GB
 # per build). Keep resources/profiles (System profile ingestion), fonts, calib, shaders, model. Verified: Orca 2.4.2,
-# 2.5.0, 2.5.1 and Bambu 2.7.1 slice to an identical toolpath with these gone, and the app's estimates match.
+# 2.5.0, 2.5.1, 2.5.2 and Bambu 2.7.1 slice to an identical toolpath with these gone, and the app's estimates match.
 RUN for d in hms web images i18n handy_models; do rm -rf /opt/slicers/*/*/linux/resources/$d; done
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime

@@ -43,6 +43,7 @@ public class SlicerInvocationTests
     // Orca 2.5+ resolves inherits against its own preset files and exits -5 for a flattened copy; older Orca and Bambu
     // Studio match a user machine to the process by it.
     [Theory]
+    [InlineData(SlicerEngine.OrcaSlicer, "2.5.2", false)]
     [InlineData(SlicerEngine.OrcaSlicer, "2.5.1", false)]
     [InlineData(SlicerEngine.OrcaSlicer, "2.5.0", false)]
     [InlineData(SlicerEngine.OrcaSlicer, "2.4.2", true)]

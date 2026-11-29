@@ -33,6 +33,15 @@
       "profilesSha256": "7f04a53c7680816d2b54063dc4b88950607e5486240f2d0292919f8b6652cdb3"
     },
     {
+      "engine": "OrcaSlicer",
+      "version": "2.5.2",
+      "platform": "Linux",
+      "assetUrl": "https://github.com/OrcaSlicer/OrcaSlicer/releases/download/v2.5.2/OrcaSlicer_Linux_AppImage_Ubuntu2404_V2.5.2.AppImage",
+      "sha256": "22fa88884dec3fdbd29e90cba9912fcff6fb57a60b1bdc1a6c189c61a6b0a870",
+      "profilesUrl": "https://github.com/OrcaSlicer/OrcaSlicer/archive/refs/tags/v2.5.2.tar.gz",
+      "profilesSha256": "a2ee2af4ed708e04ef073c2d1d820150ed9b213779e409b6cbb99613e67416a6"
+    },
+    {
       "engine": "BambuStudio",
       "version": "2.7.1",
       "platform": "Linux",
