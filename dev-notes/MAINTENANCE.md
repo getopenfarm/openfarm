@@ -6,11 +6,20 @@ service runs. Warn only: an overdue task never blocks dispatch (yet).
 
 ## Definition vs enrollment
 
-- `MaintenanceTask` is the shared definition: unique name, `EveryPrintHours` / `EveryDays` / `EveryPrints` (at least one,
-  each > 0; domain + DB CHECK), `WarnAtPercent` (1–99, default 80). Editing it changes every enrolled printer.
+- `MaintenanceTask` is the shared definition: unique name, one interval, `EveryPrintHours` / `EveryDays` / `EveryPrints`
+  (exactly one set, > 0; domain + validator + DB CHECK), `WarnAtPercent` (1–99, default 80). Editing it changes every
+  enrolled printer. The `OneMaintenanceInterval` migration kept one interval on older combined tasks (Hours, else Days,
+  else Prints).
 - `MaintenanceEnrollment` signs one printer up to one task (unique pair): its own `CycleStartedAtUtc` plus `CarryHours` /
   `CarryPrints` ("usage before tracking", since the last service done outside OpenFarm).
-- "Set last done" (`Rebaseline`) moves the cycle start and sets the carries; the UI shows "Baseline <date>" until a log exists.
+- "Set usage" (`Rebaseline`) moves the cycle start (default now) and sets the carries; the UI shows "Baseline <date>"
+  until a log exists.
+- Assigning printers (create, or enroll on edit) takes one shared baseline plus an optional own baseline per printer
+  (`Baselines`; a printer without one gets the shared one). The form and Set usage ask for one number in the task's unit,
+  usage since the last service. Days have no carry: N days sends a cycle start N days ago (local start of day). Hours and
+  prints send the cycle start as now and the number as `CarryHours` / `CarryPrints`. `openfarm_assign_maintenance` takes
+  the same number per printer as `usage` (`MaintenanceBaseline.FromUsage`); a printer it lists ignores `lastDoneAtUtc`,
+  new or already assigned.
 
 ## Default tasks
 
@@ -38,7 +47,8 @@ service runs. Warn only: an overdue task never blocks dispatch (yet).
 ## Due rules
 
 - Per trigger: `fraction = (used + carry) / interval`. Days = elapsed time / 24 h (no time zones, no DST).
-- **Whichever comes first**: the driving trigger is the highest fraction. `Overdue` at ≥ 1, `DueSoon` at ≥ warn %, else `Ok`.
+- `Overdue` at ≥ 1, `DueSoon` at ≥ warn %, else `Ok`. `Evaluate` still picks the highest fraction of whatever intervals
+  are set, which is one for any task saved after `OneMaintenanceInterval`.
 - `Remaining` is signed: negative = overdue by that much.
 
 ## Usage counted (cycle start → until)

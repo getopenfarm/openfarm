@@ -26,7 +26,7 @@ public sealed record MaintenanceDueResult(
 
 public static class MaintenanceDue
 {
-    /// <summary>Due at whichever trigger comes first: the highest <c>(used + carry) / interval</c> drives the result.</summary>
+    /// <summary>Due by the task's one interval: <c>(used + carry) / interval</c> against the warn threshold.</summary>
     public static MaintenanceDueResult Evaluate(MaintenanceTask task, MaintenanceEnrollment enrollment, MaintenanceUsage usage, DateTimeOffset now)
     {
         // Elapsed time, not calendar days, so DST and time zones don't shift the due date.

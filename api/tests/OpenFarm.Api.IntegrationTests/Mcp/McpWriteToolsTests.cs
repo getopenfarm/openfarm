@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
+using OpenFarm.Api.Endpoints.Maintenance;
 using OpenFarm.Api.Endpoints.PrintJobs;
 using OpenFarm.Api.IntegrationTests.Production;
 using OpenFarm.Api.Mcp;
@@ -236,6 +237,65 @@ public sealed class McpWriteToolsTests(McpTestFactory factory) : ProductionTestC
             .Where(a => a.Details!.Via!.Kind == "Token").Select(a => a.EventType).ToListAsync();
         events.Should().Contain(["LibraryFolderCreated", "LibraryItemsMoved", "PartEdited", "FeeProfileCreated", "MaintenanceTaskCreated",
             "MaintenanceEnrolled", "SpoolRegistered"]);
+    }
+
+    [Fact]
+    public async Task MaintenanceTasksHaveOneInterval_AndPrintersStartFromTheirOwnUsage()
+    {
+        var browser = await ClientAsync();
+        var (a, b) = (await PrinterAsync(), await PrinterAsync());
+        await using var client = await ConnectAsync(browser, "maintenance:manage");
+        ValueTask<CallToolResult> Call(string tool, Dictionary<string, object?> args) => client.CallToolAsync(tool, args);
+        async Task<IReadOnlyList<MaintenanceEnrollmentResponse>> EnrollmentsAsync(Guid taskId) =>
+            (await browser.GetFromJsonAsync<MaintenanceEnrollmentsResponse>($"/api/v1/maintenance/enrollments?taskId={taskId}"))!.Items;
+
+        var two = ErrorOf(await Call("openfarm_save_maintenance_task", new() { ["name"] = "Both", ["everyDays"] = 30, ["everyPrints"] = 50 }));
+        two.GetProperty("code").GetString().Should().Be("INVALID_INPUT");
+        two.GetProperty("issues")[0].GetProperty("message").GetString().Should().Be("Set exactly one interval.");
+        ErrorOf(await Call("openfarm_save_maintenance_task", new() { ["name"] = "None" })).GetProperty("code").GetString().Should().Be("INVALID_INPUT");
+
+        // Days: the cycle began that many days ago. A printer without usage still follows lastDoneAtUtc (default now).
+        var days = (await Call("openfarm_save_maintenance_task", new() { ["name"] = $"Lens {Guid.NewGuid():N}", ["everyDays"] = 30 })).StructuredContent!.Value.GetProperty("id").GetGuid();
+        (await Call("openfarm_assign_maintenance", new()
+        { ["taskId"] = days, ["printerIds"] = new[] { a.Id, b.Id }, ["usage"] = new object[] { new { printerId = a.Id, usage = 12 } } })).IsError.Should().NotBe(true);
+        var byDays = await EnrollmentsAsync(days);
+        byDays.Single(e => e.PrinterId == a.Id).CycleStartedAtUtc.Should().BeCloseTo(DateTimeOffset.UtcNow.AddDays(-12), TimeSpan.FromMinutes(2));
+        byDays.Single(e => e.PrinterId == b.Id).CycleStartedAtUtc.Should().BeCloseTo(DateTimeOffset.UtcNow, TimeSpan.FromMinutes(2));
+
+        // Hours: each printer carries its own, and its due state follows.
+        var hours = (await Call("openfarm_save_maintenance_task", new() { ["name"] = $"Rods {Guid.NewGuid():N}", ["everyPrintHours"] = 100 })).StructuredContent!.Value.GetProperty("id").GetGuid();
+        (await Call("openfarm_assign_maintenance", new()
+        {
+            ["taskId"] = hours,
+            ["printerIds"] = new[] { a.Id, b.Id },
+            ["usage"] = new object[] { new { printerId = a.Id, usage = 85 }, new { printerId = b.Id, usage = 40 } },
+        })).IsError.Should().NotBe(true);
+        var byHours = await EnrollmentsAsync(hours);
+        byHours.Single(e => e.PrinterId == a.Id).Should().Match<MaintenanceEnrollmentResponse>(e => e.CarryHours == 85 && e.State == "DueSoon");
+        byHours.Single(e => e.PrinterId == b.Id).Should().Match<MaintenanceEnrollmentResponse>(e => e.CarryHours == 40 && e.State == "Ok");
+
+        // Already assigned: only the printer with usage starts again.
+        var again = (await Call("openfarm_assign_maintenance", new()
+        { ["taskId"] = hours, ["printerIds"] = new[] { a.Id, b.Id }, ["usage"] = new object[] { new { printerId = a.Id, usage = 10 } } })).StructuredContent!.Value;
+        again.GetProperty("enrolled").GetArrayLength().Should().Be(0);
+        again.GetProperty("rebaselined").GetArrayLength().Should().Be(1);
+        var restarted = await EnrollmentsAsync(hours);
+        restarted.Single(e => e.PrinterId == a.Id).CarryHours.Should().Be(10);
+        restarted.Single(e => e.PrinterId == b.Id).CarryHours.Should().Be(40);
+
+        foreach (var usage in new[]
+        {
+            new object[] { new { printerId = Guid.NewGuid(), usage = 1 } },                    // not in printerIds
+            [new { printerId = a.Id, usage = 1 }, new { printerId = a.Id, usage = 2 }],         // listed twice
+            [new { printerId = a.Id, usage = -1 }],                                             // negative
+        })
+        {
+            ErrorOf(await Call("openfarm_assign_maintenance", new() { ["taskId"] = hours, ["printerIds"] = new[] { a.Id }, ["usage"] = usage }))
+                .GetProperty("code").GetString().Should().Be("INVALID_INPUT");
+        }
+
+        ErrorOf(await Call("openfarm_assign_maintenance", new() { ["taskId"] = days, ["printerIds"] = new[] { a.Id }, ["usage"] = new object[] { new { printerId = a.Id, usage = 1.5 } } }))
+            .GetProperty("code").GetString().Should().Be("INVALID_INPUT");
     }
 
     [Fact]

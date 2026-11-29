@@ -38,21 +38,13 @@ public class MaintenanceDueTests
     }
 
     [Fact]
-    public void WhicheverComesFirst_DrivesTheResult()
-    {
-        // hours 10/100 = 0.1, days 9/10 = 0.9, prints 20/50 = 0.4
-        var due = MaintenanceDue.Evaluate(Task(100, 10, 50), Enrollment(), new MaintenanceUsage(10, 20), Start.AddDays(9));
-
-        due.State.Should().Be(MaintenanceDueState.DueSoon);
-        due.DrivingTrigger.Should().Be(MaintenanceTrigger.Days);
-    }
-
-    [Fact]
     public void Carries_AddToMeasuredUsage()
     {
-        var due = MaintenanceDue.Evaluate(Task(hours: 100, prints: 50), Enrollment(carryHours: 30, carryPrints: 45), new MaintenanceUsage(10, 3), Start);
+        var hours = MaintenanceDue.Evaluate(Task(hours: 100), Enrollment(carryHours: 30), new MaintenanceUsage(55, 0), Start);
+        var prints = MaintenanceDue.Evaluate(Task(prints: 50), Enrollment(carryPrints: 45), new MaintenanceUsage(0, 3), Start);
 
-        due.Should().Be(new MaintenanceDueResult(MaintenanceDueState.DueSoon, MaintenanceTrigger.Prints, 48, 50, 2));
+        hours.Should().Be(new MaintenanceDueResult(MaintenanceDueState.DueSoon, MaintenanceTrigger.Hours, 85, 100, 15));
+        prints.Should().Be(new MaintenanceDueResult(MaintenanceDueState.DueSoon, MaintenanceTrigger.Prints, 48, 50, 2));
     }
 
     [Theory]

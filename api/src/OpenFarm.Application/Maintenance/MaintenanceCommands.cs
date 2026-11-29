@@ -5,20 +5,54 @@ using OpenFarm.Domain.Maintenance;
 namespace OpenFarm.Application.Maintenance;
 
 /// <summary>How newly enrolled printers start their cycle: last done (default now) plus usage from before tracking.</summary>
-public sealed record MaintenanceBaseline(DateTimeOffset? LastDoneAtUtc = null, decimal CarryHours = 0, int CarryPrints = 0);
+public sealed record MaintenanceBaseline(DateTimeOffset? LastDoneAtUtc = null, decimal CarryHours = 0, int CarryPrints = 0)
+{
+    /// <summary>
+    /// Where a printer starts from its usage since the last service, in the unit the task is due by. Days: the cycle began
+    /// that many days ago. Hours and prints: the cycle starts now and the usage is carried on top of what is measured.
+    /// </summary>
+    public static MaintenanceBaseline FromUsage(MaintenanceTask task, decimal usage, DateTimeOffset now)
+    {
+        if (usage < 0)
+        {
+            throw new MaintenanceException("Usage cannot be negative.");
+        }
+
+        if (task.EveryPrintHours is not null)
+        {
+            return new(null, usage, 0);
+        }
+
+        if (usage != decimal.Truncate(usage))
+        {
+            throw new MaintenanceException("Days and prints must be whole numbers.");
+        }
+
+        return task.EveryDays is not null
+            ? new(usage > 0 ? now.AddDays(-(double)usage) : null, 0, 0)
+            : new(null, 0, (int)usage);
+    }
+}
 
 public sealed record MaintenanceDefinition(
     string Name, string? Notes, decimal? EveryPrintHours, int? EveryDays, int? EveryPrints, int WarnAtPercent = MaintenanceTask.DefaultWarnAtPercent);
 
-/// <summary>Defines a task and signs <paramref name="PrinterIds"/> up in one step. Returns the task id.</summary>
-public sealed record CreateMaintenanceTaskCommand(MaintenanceDefinition Definition, IReadOnlyList<Guid> PrinterIds, MaintenanceBaseline Baseline);
+/// <summary>
+/// Defines a task and signs <paramref name="PrinterIds"/> up in one step. Returns the task id.
+/// A printer in <paramref name="PerPrinter"/> starts from its own baseline; the others start from <paramref name="Baseline"/>.
+/// </summary>
+public sealed record CreateMaintenanceTaskCommand(
+    MaintenanceDefinition Definition, IReadOnlyList<Guid> PrinterIds, MaintenanceBaseline Baseline,
+    IReadOnlyDictionary<Guid, MaintenanceBaseline>? PerPrinter = null);
 
 public sealed record UpdateMaintenanceTaskCommand(Guid TaskId, MaintenanceDefinition Definition);
 
 public sealed record DeleteMaintenanceTaskCommand(Guid TaskId);
 
-/// <summary>Printers already enrolled are skipped. Returns the newly enrolled printer ids.</summary>
-public sealed record EnrollPrintersCommand(Guid TaskId, IReadOnlyList<Guid> PrinterIds, MaintenanceBaseline Baseline);
+/// <summary>Printers already enrolled are skipped. Returns the newly enrolled printer ids. <paramref name="PerPrinter"/> works as on create.</summary>
+public sealed record EnrollPrintersCommand(
+    Guid TaskId, IReadOnlyList<Guid> PrinterIds, MaintenanceBaseline Baseline,
+    IReadOnlyDictionary<Guid, MaintenanceBaseline>? PerPrinter = null);
 
 public sealed record UnenrollPrinterCommand(Guid TaskId, Guid PrinterId);
 
@@ -48,7 +82,7 @@ public sealed class MaintenanceCommandHandlers(IMaintenanceRepository repository
         await EnsureNameFreeAsync(d.Name, null, cancellationToken);
         var task = MaintenanceTask.Create(d.Name, d.Notes, d.EveryPrintHours, d.EveryDays, d.EveryPrints, d.WarnAtPercent);
         repository.Add(task);
-        await EnrollAsync(task.Id, command.PrinterIds, [], command.Baseline, cancellationToken);
+        await EnrollAsync(task.Id, command.PrinterIds, [], command.Baseline, command.PerPrinter, cancellationToken);
         await repository.SaveChangesAsync(cancellationToken);
         return task.Id;
     }
@@ -74,7 +108,7 @@ public sealed class MaintenanceCommandHandlers(IMaintenanceRepository repository
     {
         var task = await GetTaskAsync(command.TaskId, cancellationToken);
         var enrolled = (await repository.ListEnrollmentsAsync(null, task.Id, null, cancellationToken)).Select(r => r.Enrollment.PrinterId);
-        var added = await EnrollAsync(task.Id, command.PrinterIds, enrolled.ToHashSet(), command.Baseline, cancellationToken);
+        var added = await EnrollAsync(task.Id, command.PrinterIds, enrolled.ToHashSet(), command.Baseline, command.PerPrinter, cancellationToken);
         await repository.SaveChangesAsync(cancellationToken);
         return added.Select(e => e.PrinterId).ToList();
     }
@@ -164,7 +198,8 @@ public sealed class MaintenanceCommandHandlers(IMaintenanceRepository repository
     }
 
     private async Task<List<MaintenanceEnrollment>> EnrollAsync(
-        Guid taskId, IReadOnlyList<Guid> printerIds, HashSet<Guid> enrolled, MaintenanceBaseline baseline, CancellationToken cancellationToken)
+        Guid taskId, IReadOnlyList<Guid> printerIds, HashSet<Guid> enrolled, MaintenanceBaseline baseline,
+        IReadOnlyDictionary<Guid, MaintenanceBaseline>? perPrinter, CancellationToken cancellationToken)
     {
         var wanted = printerIds.Distinct().Where(enrolled.Add).ToList();
         var existing = await repository.ExistingPrinterIdsAsync(wanted, cancellationToken);
@@ -173,7 +208,11 @@ public sealed class MaintenanceCommandHandlers(IMaintenanceRepository repository
 
         var now = DateTimeOffset.UtcNow;
         var added = wanted
-            .Select(id => MaintenanceEnrollment.Create(taskId, id, baseline.LastDoneAtUtc ?? now, baseline.CarryHours, baseline.CarryPrints, now))
+            .Select(id =>
+            {
+                var b = perPrinter?.GetValueOrDefault(id) ?? baseline;
+                return MaintenanceEnrollment.Create(taskId, id, b.LastDoneAtUtc ?? now, b.CarryHours, b.CarryPrints, now);
+            })
             .ToList();
         foreach (var enrollment in added) repository.Add(enrollment);
         return added;

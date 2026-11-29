@@ -1,6 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { ChevronDownIcon } from 'lucide-react';
 import { type ComponentProps, useEffect, useRef, useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { useNavigate, useParams } from 'react-router';
@@ -12,13 +11,16 @@ import { PermissionButton as Button } from '@/components/PermissionButton';
 import { Page } from '@/components/page/Page';
 import { PageHeader } from '@/components/page-header/PageHeader';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Checkbox } from '@/components/ui/checkbox';
+import { Badge } from '@/components/ui/badge';
 import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from '@/components/ui/collapsible';
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card';
+import { Checkbox } from '@/components/ui/checkbox';
 import {
   Field,
   FieldDescription,
@@ -27,9 +29,15 @@ import {
   FieldLabel,
 } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from '@/components/ui/input-group';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Spinner } from '@/components/ui/spinner';
 import { Textarea } from '@/components/ui/textarea';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { useUnsavedChangesPrompt } from '@/hooks/useUnsavedChangesPrompt';
 import { extractErrorDetail } from '@/lib/api/extractErrorDetail';
 import type {
@@ -45,20 +53,24 @@ import {
   useOpenFarmApiEndpointsMaintenanceListMaintenanceTasksEndpoint,
 } from '@/lib/api/generated/maintenance/maintenance';
 import { useOpenFarmApiEndpointsPrintersListFleetEndpoint } from '@/lib/api/generated/printers/printers';
-import { invalidateMaintenanceQueries, todayInput } from './maintenance';
+import { invalidateMaintenanceQueries } from './maintenance';
 import {
-  baselinePayload,
+  enrollPayload,
   formValues,
   type MaintenanceTaskFormValues,
   maintenanceTaskSchema,
   taskPayload,
+  UNITS,
 } from './maintenanceForm';
 
-type FieldName = Exclude<keyof MaintenanceTaskFormValues, 'printerIds'>;
+type FieldName = Exclude<
+  keyof MaintenanceTaskFormValues,
+  'printerIds' | 'overrides' | 'unit'
+>;
 
 /**
  * One form defines the task and signs printers up. On edit, the definition PUT changes every enrolled printer;
- * printers added are enrolled with the baseline below, printers cleared are unenrolled.
+ * printers added start from the list below (the All ticked row, or their own row), printers cleared are unenrolled.
  */
 export function MaintenanceFormPage({ mode }: { mode: 'add' | 'edit' }) {
   const { id } = useParams();
@@ -94,6 +106,12 @@ export function MaintenanceFormPage({ mode }: { mode: 'add' | 'edit' }) {
   }, [task, form]);
   const { ConfirmLeaveDialog, markClean } = useUnsavedChangesPrompt(isDirty);
   const printerIds = useWatch({ control: form.control, name: 'printerIds' });
+  // Usage fields are in the task's unit; a blank one shows the All ticked value it follows.
+  const [unit, sharedUsage] = useWatch({
+    control: form.control,
+    name: ['unit', 'usage'],
+  });
+  const unitName = UNITS[unit].label.toLowerCase();
   const enrolled = task?.printerIds ?? [];
   const added = printerIds.filter((p) => !enrolled.includes(p));
 
@@ -111,10 +129,10 @@ export function MaintenanceFormPage({ mode }: { mode: 'add' | 'edit' }) {
         taskPayload(v),
       );
       if (added.length)
-        await openFarmApiEndpointsMaintenanceEnrollPrintersEndpoint(taskId, {
-          printerIds: added,
-          ...baselinePayload(v),
-        });
+        await openFarmApiEndpointsMaintenanceEnrollPrintersEndpoint(
+          taskId,
+          enrollPayload(v, added),
+        );
       for (const printerId of enrolled.filter((p) => !v.printerIds.includes(p)))
         await openFarmApiEndpointsMaintenanceUnenrollPrinterEndpoint(
           taskId,
@@ -141,7 +159,7 @@ export function MaintenanceFormPage({ mode }: { mode: 'add' | 'edit' }) {
       <Page>
         <PageHeader above={back} title="Task" />
         {tasksQuery.isPending || task ? (
-          <Skeleton className="h-64 w-full" />
+          <Skeleton className="h-64 max-w-3xl" />
         ) : tasksQuery.isError ? (
           <ErrorState
             title="Could not load task"
@@ -182,9 +200,37 @@ export function MaintenanceFormPage({ mode }: { mode: 'add' | 'edit' }) {
       {errors[name] && <FieldError>{errors[name]?.message}</FieldError>}
     </Field>
   );
-  const number = { type: 'number', min: 0, step: 'any' } as const;
   const whole = { type: 'number', min: 0, step: 1 } as const;
+  const amount = UNITS[unit].whole
+    ? whole
+    : ({ type: 'number', min: 0, step: 'any' } as const);
   const showBaseline = mode === 'add' || added.length > 0;
+  // One usage field with the unit as its suffix: the All ticked row (printerId null) or one printer's own.
+  const usageField = (printerId: string | null, who: string) => {
+    const error = printerId
+      ? errors.overrides?.[printerId]?.usage
+      : errors.usage;
+    return (
+      <div className="flex flex-col items-end gap-1">
+        <InputGroup className="w-36">
+          <InputGroupInput
+            aria-label={`${who}: ${unitName}`}
+            {...amount}
+            placeholder={printerId ? sharedUsage || '0' : '0'}
+            {...form.register(
+              printerId ? (`overrides.${printerId}.usage` as const) : 'usage',
+            )}
+            aria-invalid={!!error || undefined}
+          />
+          <InputGroupAddon align="inline-end">{unitName}</InputGroupAddon>
+        </InputGroup>
+        {error && <FieldError>{error.message}</FieldError>}
+      </div>
+    );
+  };
+  const setPrinters = (ids: string[]) =>
+    form.setValue('printerIds', ids, { shouldDirty: true });
+  const selected = printers.filter((p) => printerIds.includes(p.id ?? ''));
 
   return (
     <Page className="flex-1">
@@ -210,133 +256,199 @@ export function MaintenanceFormPage({ mode }: { mode: 'add' | 'edit' }) {
         )}
       >
         {saveError && (
-          <Alert variant="destructive" role="alert">
+          <Alert variant="destructive" role="alert" className="max-w-3xl">
             <AlertTitle>Could not save task</AlertTitle>
             <AlertDescription>{saveError}</AlertDescription>
           </Alert>
         )}
-        <FieldGroup className="flex-1">
+        <FieldGroup className="max-w-3xl flex-1">
           <fieldset disabled={busy} className="flex min-w-0 flex-col gap-6">
             <Card>
               <CardHeader>
                 <CardTitle>Task</CardTitle>
               </CardHeader>
-              <CardContent className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                <div className="sm:col-span-2">
-                  {field('name', 'Name', { placeholder: 'Lubricate rods' })}
+              <CardContent className="flex flex-col gap-4">
+                {field('name', 'Name', { placeholder: 'Lubricate rods' })}
+                <div className="flex flex-wrap items-start gap-x-6 gap-y-4">
+                  <Field
+                    className="w-auto"
+                    data-invalid={!!errors.every || undefined}
+                  >
+                    <FieldLabel htmlFor="maintenance-every">
+                      Due every
+                    </FieldLabel>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Input
+                        id="maintenance-every"
+                        className="w-24"
+                        {...amount}
+                        {...form.register('every')}
+                        aria-invalid={!!errors.every || undefined}
+                      />
+                      <ToggleGroup
+                        type="single"
+                        variant="outline"
+                        spacing={0}
+                        className="text-foreground"
+                        aria-label="Unit"
+                        value={unit}
+                        onValueChange={(value) => {
+                          if (value)
+                            form.setValue('unit', value as typeof unit, {
+                              shouldDirty: true,
+                              shouldValidate: form.formState.isSubmitted,
+                            });
+                        }}
+                      >
+                        {Object.entries(UNITS).map(([value, { label }]) => (
+                          <ToggleGroupItem key={value} value={value}>
+                            {label}
+                          </ToggleGroupItem>
+                        ))}
+                      </ToggleGroup>
+                    </div>
+                    {errors.every && (
+                      <FieldError>{errors.every.message}</FieldError>
+                    )}
+                  </Field>
+                  <Field
+                    className="w-32"
+                    data-invalid={!!errors.warnAtPercent || undefined}
+                  >
+                    <FieldLabel htmlFor="maintenance-warnAtPercent">
+                      Warn at
+                    </FieldLabel>
+                    <InputGroup>
+                      <InputGroupInput
+                        id="maintenance-warnAtPercent"
+                        {...whole}
+                        min={1}
+                        max={99}
+                        {...form.register('warnAtPercent')}
+                        aria-invalid={!!errors.warnAtPercent || undefined}
+                      />
+                      <InputGroupAddon align="inline-end">%</InputGroupAddon>
+                    </InputGroup>
+                    {errors.warnAtPercent && (
+                      <FieldError>{errors.warnAtPercent.message}</FieldError>
+                    )}
+                  </Field>
                 </div>
-                <div className="sm:col-span-2" />
-                {field('everyPrintHours', 'Every hours', {
-                  ...number,
-                  placeholder: '—',
-                })}
-                {field('everyDays', 'Every days', {
-                  ...whole,
-                  placeholder: '—',
-                })}
-                {field('everyPrints', 'Every prints', {
-                  ...whole,
-                  placeholder: '—',
-                })}
-                {field('warnAtPercent', 'Warn at %', {
-                  ...whole,
-                  min: 1,
-                  max: 99,
-                })}
-                <p className="text-xs text-muted-foreground sm:col-span-2 lg:col-span-4">
-                  Due at whichever comes first.
-                </p>
-                <Field className="sm:col-span-2 lg:col-span-4">
+                <Field>
                   <FieldLabel htmlFor="maintenance-notes">Notes</FieldLabel>
                   <Textarea
                     id="maintenance-notes"
-                    rows={3}
+                    rows={2}
                     {...form.register('notes')}
                   />
                 </Field>
               </CardContent>
             </Card>
             <Card>
-              <CardHeader>
-                <CardTitle>Printers</CardTitle>
+              <CardHeader className="flex flex-wrap items-start justify-between gap-3">
+                <div className="flex min-w-0 flex-1 basis-48 flex-col gap-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <CardTitle>Printers</CardTitle>
+                    {printers.length > 0 && (
+                      <Badge variant="secondary">
+                        {selected.length} of {printers.length} selected
+                      </Badge>
+                    )}
+                  </div>
+                  {showBaseline && (
+                    <CardDescription>
+                      Blank = same as All ticked.
+                    </CardDescription>
+                  )}
+                </div>
+                {printers.length > 0 && (
+                  <CardAction className="ml-auto flex gap-1">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() =>
+                        setPrinters(printers.map((p) => p.id ?? ''))
+                      }
+                    >
+                      Select all
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setPrinters([])}
+                    >
+                      None
+                    </Button>
+                  </CardAction>
+                )}
               </CardHeader>
-              <CardContent className="flex flex-col gap-4">
+              <CardContent>
                 {printers.length === 0 ? (
                   <p className="text-sm text-muted-foreground">No printers.</p>
                 ) : (
-                  <fieldset
+                  <ul
                     aria-label="Printers"
-                    className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3"
+                    className="divide-y overflow-hidden rounded-lg border"
                   >
-                    {printers.map((p) => (
-                      <div
-                        key={p.id}
-                        className="flex items-center gap-2 text-sm"
-                      >
-                        <Checkbox
-                          id={`maintenance-printer-${p.id}`}
-                          checked={printerIds.includes(p.id ?? '')}
-                          onCheckedChange={(checked) =>
-                            form.setValue(
-                              'printerIds',
-                              checked
-                                ? [...printerIds, p.id ?? '']
-                                : printerIds.filter((x) => x !== p.id),
-                              { shouldDirty: true },
-                            )
-                          }
-                        />
-                        <label htmlFor={`maintenance-printer-${p.id}`}>
-                          {p.name}{' '}
-                          <span className="font-mono text-xs text-muted-foreground">
-                            {p.modelCode}
-                          </span>
-                        </label>
-                      </div>
-                    ))}
-                  </fieldset>
-                )}
-                {showBaseline && (
-                  <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                    {field(
-                      'lastDone',
-                      'Last done',
-                      { type: 'date', max: todayInput() },
-                      mode === 'edit'
-                        ? 'Added printers. Blank = today.'
-                        : 'Blank = today.',
+                    {showBaseline && (
+                      <li className="flex min-h-12 items-center justify-between gap-3 bg-muted/40 px-3">
+                        <span className="text-[13px] font-medium">
+                          All ticked
+                        </span>
+                        {usageField(null, 'All ticked')}
+                      </li>
                     )}
-                    <Collapsible className="sm:col-span-2 lg:col-span-4">
-                      <CollapsibleTrigger asChild>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          className="group -ml-2"
+                    {printers.map((p) => {
+                      const id = p.id ?? '';
+                      const ticked = printerIds.includes(id);
+                      const wasEnrolled = enrolled.includes(id);
+                      return (
+                        <li
+                          key={id}
+                          className="flex min-h-12 items-center gap-3 px-3 hover:bg-muted/50"
                         >
-                          Usage before tracking
-                          <ChevronDownIcon
-                            data-icon="inline-end"
-                            className="transition-transform group-data-[state=open]:rotate-180"
-                          />
-                        </Button>
-                      </CollapsibleTrigger>
-                      <CollapsibleContent className="grid grid-cols-1 items-start gap-4 pt-2 sm:grid-cols-2 lg:grid-cols-4">
-                        {field(
-                          'carryHours',
-                          'Hours',
-                          { ...number, placeholder: '0' },
-                          'Since last service.',
-                        )}
-                        {field(
-                          'carryPrints',
-                          'Prints',
-                          { ...whole, placeholder: '0' },
-                          'Since last service.',
-                        )}
-                      </CollapsibleContent>
-                    </Collapsible>
-                  </div>
+                          <label
+                            htmlFor={`maintenance-printer-${id}`}
+                            className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 self-stretch"
+                          >
+                            <Checkbox
+                              id={`maintenance-printer-${id}`}
+                              checked={ticked}
+                              onCheckedChange={(checked) => {
+                                const now = form.getValues('printerIds');
+                                setPrinters(
+                                  checked
+                                    ? [...now, id]
+                                    : now.filter((x) => x !== id),
+                                );
+                              }}
+                            />
+                            <span className="min-w-0 truncate text-[13px] font-medium">
+                              {p.name}{' '}
+                              <span className="font-mono text-xs font-normal text-muted-foreground">
+                                {p.modelCode}
+                              </span>
+                            </span>
+                          </label>
+                          {ticked && wasEnrolled && (
+                            <span className="text-xs text-muted-foreground">
+                              Assigned
+                            </span>
+                          )}
+                          {ticked &&
+                            !wasEnrolled &&
+                            usageField(id, p.name ?? 'Printer')}
+                          {!ticked && wasEnrolled && (
+                            <span className="text-xs text-destructive">
+                              Removed on save
+                            </span>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
                 )}
               </CardContent>
             </Card>

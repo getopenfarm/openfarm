@@ -2448,6 +2448,14 @@ export interface ListMaintenanceLogsRequest {
   [key: string]: unknown;
 }
 
+export interface PrinterBaselineRequest {
+  printerId?: string;
+  /** @nullable */
+  lastDoneAtUtc?: string | null;
+  carryHours?: number;
+  carryPrints?: number;
+}
+
 export interface SaveMaintenanceTaskRequest {
   name?: string;
   /** @nullable */
@@ -2464,6 +2472,7 @@ export interface SaveMaintenanceTaskRequest {
   lastDoneAtUtc?: string | null;
   carryHours?: number;
   carryPrints?: number;
+  baselines?: PrinterBaselineRequest[];
 }
 
 export interface DeleteMaintenanceTaskRequest {
@@ -2481,6 +2490,7 @@ export interface EnrollPrintersRequest {
   lastDoneAtUtc?: string | null;
   carryHours?: number;
   carryPrints?: number;
+  baselines?: PrinterBaselineRequest[];
 }
 
 export interface UnenrollPrinterRequest {
@@ -2492,7 +2502,8 @@ export interface EnrollPrinterInTasksRequest {
 }
 
 export interface RebaselineMaintenanceRequest {
-  lastDoneAtUtc?: string;
+  /** @nullable */
+  lastDoneAtUtc?: string | null;
   carryHours?: number;
   carryPrints?: number;
 }

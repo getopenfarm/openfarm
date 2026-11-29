@@ -979,7 +979,7 @@ namespace OpenFarm.Infrastructure.Persistence.Migrations
 
                     b.ToTable("MaintenanceTasks", null, t =>
                         {
-                            t.HasCheckConstraint("CK_MaintenanceTasks_Intervals", "(\"EveryPrintHours\" IS NOT NULL OR \"EveryDays\" IS NOT NULL OR \"EveryPrints\" IS NOT NULL) AND coalesce(\"EveryPrintHours\", 1) > 0 AND coalesce(\"EveryDays\", 1) > 0 AND coalesce(\"EveryPrints\", 1) > 0 AND \"WarnAtPercent\" BETWEEN 1 AND 99");
+                            t.HasCheckConstraint("CK_MaintenanceTasks_Intervals", "((\"EveryPrintHours\" IS NOT NULL)::int + (\"EveryDays\" IS NOT NULL)::int + (\"EveryPrints\" IS NOT NULL)::int) = 1 AND coalesce(\"EveryPrintHours\", 1) > 0 AND coalesce(\"EveryDays\", 1) > 0 AND coalesce(\"EveryPrints\", 1) > 0 AND \"WarnAtPercent\" BETWEEN 1 AND 99");
                         });
                 });
 

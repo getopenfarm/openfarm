@@ -15970,6 +15970,35 @@
           "carryPrints": {
             "type": "integer",
             "format": "int32"
+          },
+          "baselines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PrinterBaselineRequest"
+            }
+          }
+        }
+      },
+      "PrinterBaselineRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "printerId": {
+            "type": "string",
+            "format": "guid"
+          },
+          "lastDoneAtUtc": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "carryHours": {
+            "type": "number",
+            "format": "decimal"
+          },
+          "carryPrints": {
+            "type": "integer",
+            "format": "int32"
           }
         }
       },
@@ -16016,6 +16045,12 @@
           "carryPrints": {
             "type": "integer",
             "format": "int32"
+          },
+          "baselines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PrinterBaselineRequest"
+            }
           }
         }
       },
@@ -16042,7 +16077,8 @@
         "properties": {
           "lastDoneAtUtc": {
             "type": "string",
-            "format": "date-time"
+            "format": "date-time",
+            "nullable": true
           },
           "carryHours": {
             "type": "number",

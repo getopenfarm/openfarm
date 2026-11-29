@@ -91,7 +91,7 @@ export function progressCaption(e: MaintenanceEnrollmentResponse) {
   }`;
 }
 
-/** "320 h · 90 d · 500 prints": whichever comes first. */
+/** "320 h", "90 d" or "500 prints": the task's one interval. */
 export function intervalsLabel(
   t: Pick<
     MaintenanceTaskResponse,
@@ -113,6 +113,13 @@ export const todayInput = () => new Date().toLocaleDateString('en-CA');
 /** A date input value as an ISO instant at local start of day. */
 export const startOfDayIso = (date: string) =>
   new Date(`${date}T00:00`).toISOString();
+
+/** Local start of the day `days` ago, as an ISO instant. */
+export const daysAgoIso = (days: number) => {
+  const d = new Date();
+  d.setDate(d.getDate() - days);
+  return startOfDayIso(d.toLocaleDateString('en-CA'));
+};
 
 /** An ISO instant as a date input value (local). */
 export const toDateInput = (iso: string) =>

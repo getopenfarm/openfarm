@@ -132,6 +132,118 @@ public class MaintenanceEndpointTests(ProductionTestFactory factory) : Productio
     }
 
     [Fact]
+    public async Task APrinterCanStartFromItsOwnBaseline_OnCreateAndOnEnroll_WhileTheOthersFollowTheSharedOne()
+    {
+        var client = await ClientAsync();
+        var p = new[] { await QuietPrinterAsync(PrinterActivity.Idle, Since), await QuietPrinterAsync(PrinterActivity.Idle, Since),
+            await QuietPrinterAsync(PrinterActivity.Idle, Since), await QuietPrinterAsync(PrinterActivity.Idle, Since) };
+
+        var task = await CreateTaskAsync(client, new
+        {
+            everyPrints = 50,
+            printerIds = p[..2],
+            lastDoneAtUtc = Now.AddDays(-2),
+            carryPrints = 1,
+            baselines = new[] { new { printerId = p[1], lastDoneAtUtc = Now.AddDays(-20), carryHours = 0m, carryPrints = 7 } },
+        });
+        var created = await EnrollmentsAsync(client, $"taskId={task.Id}");
+        var shared = created.Single(e => e.PrinterId == p[0]);
+        shared.CycleStartedAtUtc.Should().Be(Now.AddDays(-2));
+        shared.CarryPrints.Should().Be(1);
+        var own = created.Single(e => e.PrinterId == p[1]);
+        own.CycleStartedAtUtc.Should().Be(Now.AddDays(-20));
+        own.CarryPrints.Should().Be(7);
+
+        var enroll = await client.PostAsJsonAsync($"/api/v1/maintenance/tasks/{task.Id}/enrollments", new
+        {
+            printerIds = p[2..],
+            lastDoneAtUtc = Now.AddDays(-1),
+            carryPrints = 2,
+            baselines = new[] { new { printerId = p[3], lastDoneAtUtc = Now.AddDays(-9), carryHours = 0m, carryPrints = 3 } },
+        });
+        enroll.StatusCode.Should().Be(HttpStatusCode.OK, await enroll.Content.ReadAsStringAsync());
+        var enrolled = await EnrollmentsAsync(client, $"taskId={task.Id}");
+        enrolled.Single(e => e.PrinterId == p[2]).Should().Match<MaintenanceEnrollmentResponse>(e => e.CycleStartedAtUtc == Now.AddDays(-1) && e.CarryPrints == 2);
+        enrolled.Single(e => e.PrinterId == p[3]).Should().Match<MaintenanceEnrollmentResponse>(e => e.CycleStartedAtUtc == Now.AddDays(-9) && e.CarryPrints == 3);
+    }
+
+    [Fact]
+    public async Task EachPrinterCanStartFromItsOwnUsageHours_SoTheirDueStatesDiffer()
+    {
+        var client = await ClientAsync();
+        var p = new[] { await QuietPrinterAsync(PrinterActivity.Idle, Since), await QuietPrinterAsync(PrinterActivity.Idle, Since),
+            await QuietPrinterAsync(PrinterActivity.Idle, Since) };
+
+        // The migration case: hours already used since each printer's last service, set when the task is created.
+        var task = await CreateTaskAsync(client, new
+        {
+            everyPrintHours = 100m,
+            printerIds = p,
+            baselines = new[]
+            {
+                new { printerId = p[0], carryHours = 40m },
+                new { printerId = p[1], carryHours = 85m },
+                new { printerId = p[2], carryHours = 120m },
+            },
+        });
+
+        var enrollments = await EnrollmentsAsync(client, $"taskId={task.Id}");
+        enrollments.Single(e => e.PrinterId == p[0]).Should().Match<MaintenanceEnrollmentResponse>(e => e.CarryHours == 40m && e.Remaining == 60m && e.State == "Ok");
+        enrollments.Single(e => e.PrinterId == p[1]).Should().Match<MaintenanceEnrollmentResponse>(e => e.CarryHours == 85m && e.Remaining == 15m && e.State == "DueSoon");
+        enrollments.Single(e => e.PrinterId == p[2]).Should().Match<MaintenanceEnrollmentResponse>(e => e.CarryHours == 120m && e.Remaining == -20m && e.State == "Overdue");
+    }
+
+    [Fact]
+    public async Task ABaseline_IsRejectedForAPrinterNotBeingAssigned_ADuplicate_ANegativeCarry_AndAFutureDate_WithoutEnrollingAnyone()
+    {
+        var client = await ClientAsync();
+        var p = new[] { await QuietPrinterAsync(PrinterActivity.Idle, Since), await QuietPrinterAsync(PrinterActivity.Idle, Since) };
+        var task = await CreateTaskAsync(client, new { everyDays = 30 });
+        var url = $"/api/v1/maintenance/tasks/{task.Id}/enrollments";
+
+        (await client.PostAsJsonAsync(url, new { printerIds = new[] { p[0] }, baselines = new[] { new { printerId = p[1] } } }))
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest, "the baseline is for a printer that is not in printerIds");
+        (await client.PostAsJsonAsync(url, new { printerIds = new[] { p[0] }, baselines = new[] { new { printerId = p[0] }, new { printerId = p[0] } } }))
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest, "one baseline per printer");
+        (await client.PostAsJsonAsync(url, new { printerIds = new[] { p[0] }, baselines = new[] { new { printerId = p[0], carryPrints = -1 } } }))
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await client.PostAsJsonAsync(url, new { printerIds = new[] { p[0] }, baselines = (object?)null }))
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await client.PostAsJsonAsync(url, new { printerIds = p, baselines = new[] { new { printerId = p[1], lastDoneAtUtc = DateTimeOffset.UtcNow.AddDays(1) } } }))
+            .StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity, "last done cannot be in the future");
+
+        (await EnrollmentsAsync(client, $"taskId={task.Id}")).Should().BeEmpty("a rejected request enrolls nobody, not even the printers with a valid baseline");
+    }
+
+    [Fact]
+    public async Task ATask_HasExactlyOneInterval_AndSetUsageWithoutADate_RestartsTheCycleNow()
+    {
+        var client = await ClientAsync();
+        var printer = await QuietPrinterAsync(PrinterActivity.Idle, Since);
+
+        foreach (var body in new object[]
+        {
+            new { name = "None" },
+            new { name = "Two", everyDays = 30, everyPrints = 50 },
+            new { name = "Three", everyPrintHours = 1m, everyDays = 30, everyPrints = 50 },
+        })
+        {
+            (await client.PostAsJsonAsync("/api/v1/maintenance/tasks", body)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        }
+
+        var task = await CreateTaskAsync(client, new { everyDays = 30, printerIds = new[] { printer }, lastDoneAtUtc = Since });
+        (await client.PutAsJsonAsync($"/api/v1/maintenance/tasks/{task.Id}", new { name = task.Name, everyDays = 30, everyPrints = 50 }))
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        var enrollment = (await EnrollmentsAsync(client, $"taskId={task.Id}")).Single();
+        var before = DateTimeOffset.UtcNow;
+        (await client.PutAsJsonAsync($"/api/v1/maintenance/enrollments/{enrollment.Id}/baseline", new { carryHours = 5m }))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+        (await EnrollmentsAsync(client, $"taskId={task.Id}")).Single()
+            .Should().Match<MaintenanceEnrollmentResponse>(e => e.CycleStartedAtUtc >= before && e.CarryHours == 5m);
+    }
+
+    [Fact]
     public async Task ALog_OutlivesItsPrinter()
     {
         var client = await ClientAsync();

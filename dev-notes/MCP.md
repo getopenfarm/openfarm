@@ -301,6 +301,7 @@ ids and unasked questions.
 11. "Make a production run for the market on Friday: 20 keychains and 5 Desk sets."
 12. "What does the Desk set sell for on Shopee, and how much can I discount it?"
 13. "I bought a box of 500 M3x8 screws for 12.50. Add it to the cost catalog and put 4 on the Desk set."
+14. "Assign Air filter replacement to P01 and P02. P01's filter is 40 days old, P02's 85." (expects `usage` per printer)
 
 ## Known trade-offs
 

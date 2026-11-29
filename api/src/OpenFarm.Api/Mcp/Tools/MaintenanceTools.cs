@@ -12,8 +12,12 @@ namespace OpenFarm.Api.Mcp.Tools;
 public sealed record McpMaintenance(IReadOnlyList<MaintenanceTaskResponse> Tasks, IReadOnlyList<MaintenanceEnrollmentResponse> Enrollments);
 
 /// <param name="Enrolled">Printers newly assigned the task.</param>
-/// <param name="Rebaselined">Printers already assigned whose last done time was set.</param>
+/// <param name="Rebaselined">Printers already assigned whose start was set again (from lastDoneAtUtc or usage).</param>
 public sealed record McpAssigned(Guid TaskId, string Task, IReadOnlyList<string> Enrolled, IReadOnlyList<string> Rebaselined);
+
+public sealed record McpPrinterUsage(
+    [property: Description("Printer id from openfarm_list_printers; it must be in printerIds")] Guid PrinterId,
+    [property: Description("Usage since this printer's last service, in the unit the task is due by: days, hours or prints. Days and prints are whole numbers")] decimal Usage);
 
 public static class MaintenanceTools
 {
@@ -37,8 +41,8 @@ public static class MaintenanceTools
             "maintenance:view"),
         McpTools.Write("openfarm_save_maintenance_task", "Save maintenance task",
             "Creates a maintenance task when taskId is omitted, or changes a task for every printer it is assigned to. "
-            + "It falls due at whichever interval comes first; set at least one. On a change, pass every interval to keep (an omitted interval is "
-            + "removed); omitted notes and warnAtPercent keep their saved values. Assign printers with openfarm_assign_maintenance.",
+            + "It falls due by exactly one interval: set one of everyPrintHours, everyDays or everyPrints. On a change, pass the interval to keep "
+            + "(an omitted interval is removed); omitted notes and warnAtPercent keep their saved values. Assign printers with openfarm_assign_maintenance.",
             destructive: false, idempotent: true, openWorld: false,
             async (RequestContext<CallToolRequestParams> request,
                 [Description("Task name, such as Lubricate rods")] string name,
@@ -73,15 +77,21 @@ public static class MaintenanceTools
             "maintenance:manage"),
         McpTools.Write("openfarm_assign_maintenance", "Assign maintenance",
             "Assigns a maintenance task to printers, tracking usage from lastDoneAtUtc (default now). For printers that already have the task, "
-            + "lastDoneAtUtc sets when it was last done instead; without it they are left as they are.",
+            + "lastDoneAtUtc sets when it was last done instead; without it they are left as they are. To start printers from how much they "
+            + "have used since their last service (days, hours or prints, in the task's own unit, as when moving maintenance over from another system), "
+            + "pass usage per printer: it replaces lastDoneAtUtc for the printers it lists, new or already assigned.",
             destructive: false, idempotent: true, openWorld: false,
             async (RequestContext<CallToolRequestParams> request,
                 [Description("Task id from openfarm_list_maintenance")] Guid taskId,
                 [Description("Printer ids from openfarm_list_printers")] Guid[] printerIds,
                 [Description("When the task was last done on these printers (UTC); default now")] DateTimeOffset? lastDoneAtUtc = null,
+                [Description("Each printer's own usage since its last service, in the task's unit; the printers listed ignore lastDoneAtUtc")] McpPrinterUsage[]? usage = null,
                 CancellationToken ct = default) =>
             {
                 if (printerIds is not { Length: > 0 }) throw new ArgumentException("Pass at least one printer id.");
+                usage ??= [];
+                if (usage.Select(u => u.PrinterId).Distinct().Count() != usage.Length) throw new ArgumentException("List each printer once in usage.");
+                if (usage.Any(u => !printerIds.Contains(u.PrinterId))) throw new ArgumentException("usage lists a printer that is not in printerIds.");
                 var commands = request.Service<MaintenanceCommandHandlers>();
                 var enrollments = request.Service<IQueryHandler<ListMaintenanceEnrollmentsQuery, IReadOnlyList<MaintenanceEnrollmentView>>>();
                 var task = (await request.Service<IQueryHandler<ListMaintenanceTasksQuery, IReadOnlyList<MaintenanceTaskView>>>()
@@ -90,19 +100,25 @@ public static class MaintenanceTools
                 var existing = (await enrollments.HandleAsync(new ListMaintenanceEnrollmentsQuery(null, taskId, null), ct))
                     .Where(e => printerIds.Contains(e.Record.Enrollment.PrinterId)).ToList();
                 var fresh = printerIds.Except(existing.Select(e => e.Record.Enrollment.PrinterId)).Distinct().ToList();
+                var now = DateTimeOffset.UtcNow;
+                var own = usage.ToDictionary(u => u.PrinterId, u => MaintenanceBaseline.FromUsage(task.Task, u.Usage, now));
                 if (fresh.Count > 0)
                 {
                     var dto = new EnrollPrintersRequest { PrinterIds = fresh, LastDoneAtUtc = lastDoneAtUtc };
                     await request.WriteAsync(dto, async () => MaintenanceChangeResponse.ForPrinters(await commands.HandleAsync(
-                        new EnrollPrintersCommand(taskId, dto.PrinterIds, new MaintenanceBaseline(lastDoneAtUtc)), ct)), ct);
+                        new EnrollPrintersCommand(taskId, dto.PrinterIds, new MaintenanceBaseline(lastDoneAtUtc), own), ct)), ct);
                 }
-                if (lastDoneAtUtc is { } done)
-                    foreach (var enrollment in existing)
-                        await request.WriteAsync(new RebaselineMaintenanceRequest { LastDoneAtUtc = done }, async () => MaintenanceChangeResponse.ForPrinters(
-                            [await commands.HandleAsync(new RebaselineMaintenanceCommand(enrollment.Record.Enrollment.Id, new MaintenanceBaseline(done)), ct)]), ct);
+                // Already assigned: a printer with its own usage, else every one when a date was given, starts again; the rest stay as they are.
+                var restarted = existing
+                    .Select(e => (Enrollment: e, Baseline: own.GetValueOrDefault(e.Record.Enrollment.PrinterId) ?? (lastDoneAtUtc is { } done ? new MaintenanceBaseline(done) : null)))
+                    .Where(r => r.Baseline is not null).ToList();
+                foreach (var (enrollment, baseline) in restarted)
+                    await request.WriteAsync(new RebaselineMaintenanceRequest { LastDoneAtUtc = baseline!.LastDoneAtUtc, CarryHours = baseline.CarryHours, CarryPrints = baseline.CarryPrints },
+                        async () => MaintenanceChangeResponse.ForPrinters(
+                            [await commands.HandleAsync(new RebaselineMaintenanceCommand(enrollment.Record.Enrollment.Id, baseline), ct)]), ct);
                 var names = await QueueTools.PrinterNamesAsync(request, ct);
                 return new McpAssigned(taskId, task.Task.Name, fresh.Select(id => names.GetValueOrDefault(id, id.ToString())).ToList(),
-                    lastDoneAtUtc is null ? [] : existing.Select(e => e.Record.PrinterName).ToList());
+                    restarted.Select(r => r.Enrollment.Record.PrinterName).ToList());
             },
             "maintenance:manage"),
         McpTools.Write("openfarm_complete_maintenance", "Mark maintenance done",

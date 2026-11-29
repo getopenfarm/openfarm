@@ -19,14 +19,14 @@ import { useOpenFarmApiEndpointsMaintenanceUnenrollPrinterEndpoint } from '@/lib
 import { invalidateMaintenanceQueries } from '../maintenance';
 import { EnrollmentProgress, LastDone } from './EnrollmentProgress';
 import { MarkDoneDialog } from './MarkDoneDialog';
-import { SetLastDoneDialog } from './SetLastDoneDialog';
+import { SetUsageDialog } from './SetUsageDialog';
 
 type Row = MaintenanceEnrollmentResponse;
 type Open = (row: Row) => void;
 
 const makeColumns = (
   markDone: Open,
-  setLastDone: Open,
+  setUsage: Open,
   unenroll: Open,
 ): ColumnDef<Row>[] => [
   {
@@ -133,9 +133,9 @@ const makeColumns = (
           </DropdownMenuItem>
           <DropdownMenuItem
             permission="maintenance:manage"
-            onSelect={() => setLastDone(row.original)}
+            onSelect={() => setUsage(row.original)}
           >
-            Set last done
+            Set usage
           </DropdownMenuItem>
           <DropdownMenuItem
             permission="maintenance:manage"
@@ -155,10 +155,10 @@ export function EnrollmentsTable({ enrollments }: { enrollments: Row[] }) {
   const queryClient = useQueryClient();
   const [selection, setSelection] = useState<RowSelectionState>({});
   const [markDone, setMarkDone] = useState<Row[]>([]);
-  const [lastDone, setLastDone] = useState<Row | null>(null);
+  const [usage, setUsage] = useState<Row | null>(null);
   const [unenroll, setUnenroll] = useState<Row | null>(null);
   const columns = useMemo(
-    () => makeColumns((row) => setMarkDone([row]), setLastDone, setUnenroll),
+    () => makeColumns((row) => setMarkDone([row]), setUsage, setUnenroll),
     [],
   );
   // Selection follows the rows on screen: a filter or refetch drops rows that left.
@@ -220,10 +220,10 @@ export function EnrollmentsTable({ enrollments }: { enrollments: Row[] }) {
         }}
         onDone={() => setSelection({})}
       />
-      <SetLastDoneDialog
-        target={lastDone}
+      <SetUsageDialog
+        target={usage}
         onOpenChange={(open) => {
-          if (!open) setLastDone(null);
+          if (!open) setUsage(null);
         }}
       />
       <ConfirmDialog

@@ -8,22 +8,29 @@ public class MaintenanceTaskTests
     [Fact]
     public void Create_TrimsAndKeepsIntervals()
     {
-        var task = MaintenanceTask.Create("  Clean rods ", " wipe ", 200, 30, null, 80);
+        var task = MaintenanceTask.Create("  Clean rods ", " wipe ", 200, null, null, 80);
 
         task.Name.Should().Be("Clean rods");
         task.Notes.Should().Be("wipe");
         task.EveryPrintHours.Should().Be(200);
-        task.EveryDays.Should().Be(30);
+        task.EveryDays.Should().BeNull();
         task.EveryPrints.Should().BeNull();
         task.WarnAtPercent.Should().Be(80);
     }
 
-    [Fact]
-    public void Create_WithoutAnyInterval_Throws()
+    [Theory]
+    [InlineData(null, null, null)]
+    [InlineData(100, 30, null)]
+    [InlineData(100, null, 50)]
+    [InlineData(null, 30, 50)]
+    [InlineData(100, 30, 50)]
+    public void Create_WithoutExactlyOneInterval_Throws(int? hours, int? days, int? prints)
     {
-        var act = () => MaintenanceTask.Create("Clean rods", null, null, null, null, 80);
+        var act = () => MaintenanceTask.Create("Clean rods", null, hours, days, prints, 80);
+        var edit = () => MaintenanceTask.Create("Clean rods", null, 10, null, null, 80).Edit("Clean rods", null, hours, days, prints, 80);
 
-        act.Should().Throw<MaintenanceException>();
+        act.Should().Throw<MaintenanceException>().WithMessage("Set exactly one interval.");
+        edit.Should().Throw<MaintenanceException>();
     }
 
     [Theory]

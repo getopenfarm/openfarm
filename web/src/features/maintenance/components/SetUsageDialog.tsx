@@ -28,24 +28,23 @@ import { Spinner } from '@/components/ui/spinner';
 import { extractErrorDetail } from '@/lib/api/extractErrorDetail';
 import type { MaintenanceEnrollmentResponse } from '@/lib/api/generated/endpoints.schemas';
 import { useOpenFarmApiEndpointsMaintenanceRebaselineMaintenanceEndpoint } from '@/lib/api/generated/maintenance/maintenance';
+import { invalidateMaintenanceQueries } from '../maintenance';
 import {
-  invalidateMaintenanceQueries,
-  startOfDayIso,
-  toDateInput,
-  todayInput,
-} from '../maintenance';
-import { carryFields } from '../maintenanceForm';
+  type MaintenanceUnit,
+  UNITS,
+  unitOf,
+  usageError,
+  usageStart,
+} from '../maintenanceForm';
 
-const schema = z.object({
-  lastDone: z
-    .string()
-    .refine((v) => v !== '' && v <= todayInput(), 'Cannot be in the future.'),
-  ...carryFields,
-});
-type FormValues = z.infer<typeof schema>;
+const schemaFor = (unit: MaintenanceUnit) =>
+  z.object({ usage: z.string() }).superRefine((v, ctx) => {
+    const message = usageError(unit, v.usage);
+    if (message) ctx.addIssue({ code: 'custom', path: ['usage'], message });
+  });
 
-/** Restarts one printer's cycle at a chosen day, with usage carried from before tracking. */
-export function SetLastDoneDialog({
+/** Restarts one printer's cycle from its usage so far, in the unit the task is due by. */
+export function SetUsageDialog({
   target,
   onOpenChange,
 }: {
@@ -53,29 +52,27 @@ export function SetLastDoneDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   const queryClient = useQueryClient();
-  const form = useForm<FormValues>({ resolver: zodResolver(schema) });
+  const unit = target ? unitOf(target) : 'days';
+  const { label, whole } = UNITS[unit];
+  const form = useForm<{ usage: string }>({
+    resolver: zodResolver(schemaFor(unit)),
+  });
   useEffect(() => {
-    if (target)
-      form.reset({
-        lastDone: toDateInput(
-          target.cycleStartedAtUtc ?? new Date().toISOString(),
-        ),
-        carryHours: String(target.carryHours ?? 0),
-        carryPrints: String(target.carryPrints ?? 0),
-      });
-  }, [target, form]);
+    if (target) {
+      const used = target.used ?? 0;
+      form.reset({ usage: String(whole ? Math.floor(used) : used) });
+    }
+  }, [target, whole, form]);
 
   const save = useOpenFarmApiEndpointsMaintenanceRebaselineMaintenanceEndpoint({
     mutation: {
       onSuccess: () => {
-        toast.success('Last done saved.');
+        toast.success('Usage saved.');
         invalidateMaintenanceQueries(queryClient);
         onOpenChange(false);
       },
       onError: async (error) =>
-        toast.error(
-          await extractErrorDetail(error, 'Could not save last done.'),
-        ),
+        toast.error(await extractErrorDetail(error, 'Could not save usage.')),
     },
   });
 
@@ -83,7 +80,7 @@ export function SetLastDoneDialog({
     <Dialog open={!!target} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Set last done</DialogTitle>
+          <DialogTitle>Set usage</DialogTitle>
           <DialogDescription>
             {target?.taskName} · {target?.printerName}
           </DialogDescription>
@@ -93,11 +90,7 @@ export function SetLastDoneDialog({
             onSubmit={form.handleSubmit((v) =>
               save.mutate({
                 id: target?.id ?? '',
-                data: {
-                  lastDoneAtUtc: startOfDayIso(v.lastDone),
-                  carryHours: Number(v.carryHours || 0),
-                  carryPrints: Number(v.carryPrints || 0),
-                },
+                data: usageStart(unit, v.usage),
               }),
             )}
             className="flex flex-col gap-4"
@@ -105,47 +98,24 @@ export function SetLastDoneDialog({
             <FieldGroup className="gap-4">
               <FormField
                 control={form.control}
-                name="lastDone"
+                name="usage"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Last done</FormLabel>
+                    <FormLabel>{label}</FormLabel>
                     <FormControl>
-                      <Input type="date" max={todayInput()} {...field} />
+                      <Input
+                        type="number"
+                        min={0}
+                        step={whole ? 1 : 'any'}
+                        {...field}
+                      />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
                 )}
               />
-              <div className="grid grid-cols-2 gap-4">
-                <FormField
-                  control={form.control}
-                  name="carryHours"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Hours before</FormLabel>
-                      <FormControl>
-                        <Input type="number" min={0} step="any" {...field} />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-                <FormField
-                  control={form.control}
-                  name="carryPrints"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Prints before</FormLabel>
-                      <FormControl>
-                        <Input type="number" min={0} step={1} {...field} />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
               <p className="text-xs text-muted-foreground">
-                Usage since last service, before tracking.
+                {label} since last service.
               </p>
               <DialogFooter>
                 <DialogClose asChild>

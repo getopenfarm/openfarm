@@ -83,8 +83,6 @@ function stubFetch() {
               id: 't1',
               name: 'Lubricate rods',
               everyPrintHours: 320,
-              everyDays: 30,
-              everyPrints: 50,
               warnAtPercent: 80,
               printerIds: ['p1', 'p2', 'p3'],
               worstState: 'Overdue',
@@ -142,9 +140,7 @@ describe('MaintenancePage', () => {
     await user.click(screen.getByRole('tab', { name: /^All/ }));
     expect(screen.getByRole('table')).toHaveTextContent('Bay 3');
     await user.click(screen.getByRole('tab', { name: /^Tasks/ }));
-    expect(
-      await screen.findByText('320 h · 30 d · 50 prints'),
-    ).toBeInTheDocument();
+    expect(await screen.findByText('320 h')).toBeInTheDocument();
   });
 
   it('marks the selected rows done in one request', async () => {

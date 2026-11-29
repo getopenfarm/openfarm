@@ -1,30 +1,42 @@
 import { z } from 'zod';
 import type {
   MaintenanceTaskResponse,
+  PrinterBaselineRequest,
   SaveMaintenanceTaskRequest,
 } from '@/lib/api/generated/endpoints.schemas';
-import { startOfDayIso, todayInput } from './maintenance';
+import { daysAgoIso } from './maintenance';
 
-// Numeric inputs stay strings in the form; blank = not set (intervals) or 0 (carries).
-const blankOr = (test: (n: number) => boolean, message: string) =>
-  z
-    .string()
-    .trim()
-    .refine((v) => v === '' || test(Number(v)), message);
-const positive = blankOr((n) => n > 0, 'Must be > 0.');
-const positiveWhole = blankOr(
-  (n) => Number.isInteger(n) && n > 0,
-  'Must be a whole number > 0.',
-);
+/** A task is due by exactly one unit; whole = the amount is a count of days or prints. */
+export const UNITS = {
+  hours: { label: 'Hours', whole: false },
+  days: { label: 'Days', whole: true },
+  prints: { label: 'Prints', whole: true },
+} as const;
+export type MaintenanceUnit = keyof typeof UNITS;
 
-/** Usage before tracking, shared with Set last done. */
-export const carryFields = {
-  carryHours: blankOr((n) => n >= 0, 'Must be ≥ 0.'),
-  carryPrints: blankOr(
-    (n) => Number.isInteger(n) && n >= 0,
-    'Must be a whole number ≥ 0.',
-  ),
-};
+/** The unit a saved task is due by. */
+export const unitOf = (
+  t: Pick<
+    MaintenanceTaskResponse,
+    'everyPrintHours' | 'everyDays' | 'everyPrints'
+  >,
+): MaintenanceUnit =>
+  t.everyPrintHours != null ? 'hours' : t.everyDays != null ? 'days' : 'prints';
+
+// Numeric inputs stay strings in the form; a blank usage is 0.
+const blank = (v?: string) => !v?.trim();
+
+/** Why a usage value is invalid for a unit, if it is. Blank is fine: it is 0. */
+export function usageError(unit: MaintenanceUnit, usage?: string) {
+  const { whole } = UNITS[unit];
+  const n = Number(usage);
+  if (blank(usage) || (n >= 0 && (!whole || Number.isInteger(n))))
+    return undefined;
+  return whole ? 'Must be a whole number ≥ 0.' : 'Must be ≥ 0.';
+}
+
+/** One printer's own usage. Blank = follows the set-all row. */
+const printerStart = z.object({ usage: z.string().optional() });
 
 export const maintenanceTaskSchema = z
   .object({
@@ -33,9 +45,8 @@ export const maintenanceTaskSchema = z
       .trim()
       .min(1, 'Name is required.')
       .max(120, 'Max 120 characters.'),
-    everyPrintHours: positive,
-    everyDays: positiveWhole,
-    everyPrints: positiveWhole,
+    unit: z.enum(['hours', 'days', 'prints']),
+    every: z.string().trim(),
     warnAtPercent: z
       .string()
       .trim()
@@ -44,15 +55,27 @@ export const maintenanceTaskSchema = z
         return v !== '' && Number.isInteger(n) && n >= 1 && n <= 99;
       }, 'Must be 1–99.'),
     printerIds: z.array(z.string()),
-    lastDone: z
-      .string()
-      .refine((v) => v === '' || v <= todayInput(), 'Cannot be in the future.'),
-    ...carryFields,
+    // The set-all row: usage since the last service, in the task's unit.
+    usage: z.string(),
+    /** Per printer id. Only ticked printers count. */
+    overrides: z.record(z.string(), printerStart),
     notes: z.string().max(2000, 'Max 2000 characters.'),
   })
-  .refine((v) => v.everyPrintHours || v.everyDays || v.everyPrints, {
-    path: ['everyPrintHours'],
-    message: 'Set at least one interval.',
+  .superRefine((v, ctx) => {
+    const { whole } = UNITS[v.unit];
+    const issue = (path: (string | number)[], message: string) =>
+      ctx.addIssue({ code: 'custom', path, message });
+    const every = Number(v.every);
+    if (v.every === '') issue(['every'], 'Required.');
+    else if (!(every > 0) || (whole && !Number.isInteger(every)))
+      issue(['every'], whole ? 'Must be a whole number > 0.' : 'Must be > 0.');
+    const checkUsage = (path: string[], usage?: string) => {
+      const message = usageError(v.unit, usage);
+      if (message) issue(path, message);
+    };
+    checkUsage(['usage'], v.usage);
+    for (const id of v.printerIds)
+      checkUsage(['overrides', id, 'usage'], v.overrides[id]?.usage);
   });
 
 export type MaintenanceTaskFormValues = z.infer<typeof maintenanceTaskSchema>;
@@ -63,40 +86,75 @@ export function formValues(
   const text = (n?: number | null) => (n == null ? '' : String(n));
   return {
     name: task?.name ?? '',
-    everyPrintHours: text(task?.everyPrintHours),
-    everyDays: text(task?.everyDays),
-    everyPrints: text(task?.everyPrints),
+    unit: task ? unitOf(task) : 'days',
+    every: task
+      ? text(task.everyPrintHours ?? task.everyDays ?? task.everyPrints)
+      : '',
     warnAtPercent: text(task?.warnAtPercent ?? 80),
     printerIds: task?.printerIds ?? [],
-    lastDone: '',
-    carryHours: '',
-    carryPrints: '',
+    usage: '',
+    overrides: {},
     notes: task?.notes ?? '',
   };
 }
 
-const optional = (v: string) => (v === '' ? null : Number(v));
-
-/** Blank last done = now (server); a date = local start of that day. */
-export function baselinePayload(v: MaintenanceTaskFormValues) {
+/**
+ * Where a printer starts, from usage since its last service in the task's unit. Days: the cycle began that many days
+ * ago (blank or 0 = now, the server's clock). Hours and prints: carried on top of what OpenFarm measures from now.
+ */
+export function usageStart(unit: MaintenanceUnit, usage: string) {
+  const n = Number(usage) || 0;
   return {
-    lastDoneAtUtc: v.lastDone ? startOfDayIso(v.lastDone) : null,
-    carryHours: Number(v.carryHours || 0),
-    carryPrints: Number(v.carryPrints || 0),
+    lastDoneAtUtc: unit === 'days' && n > 0 ? daysAgoIso(n) : null,
+    carryHours: unit === 'hours' ? n : 0,
+    carryPrints: unit === 'prints' ? n : 0,
+  };
+}
+
+/** A printer's own usage when filled, else the set-all row's. */
+function startFor(v: MaintenanceTaskFormValues, printerId?: string) {
+  const own = printerId ? v.overrides[printerId]?.usage : undefined;
+  return usageStart(v.unit, blank(own) ? v.usage : (own ?? ''));
+}
+
+/** The set-all row. */
+export const baselinePayload = (v: MaintenanceTaskFormValues) => startFor(v);
+
+/** Printers with something typed in their own row; the others follow the set-all row. */
+function baselinesPayload(
+  v: MaintenanceTaskFormValues,
+  printerIds: string[],
+): PrinterBaselineRequest[] {
+  return printerIds
+    .filter((id) => !blank(v.overrides[id]?.usage))
+    .map((id) => ({ printerId: id, ...startFor(v, id) }));
+}
+
+/** Signs up printers added on edit. */
+export function enrollPayload(
+  v: MaintenanceTaskFormValues,
+  printerIds: string[],
+) {
+  return {
+    printerIds,
+    ...baselinePayload(v),
+    baselines: baselinesPayload(v, printerIds),
   };
 }
 
 export function taskPayload(
   v: MaintenanceTaskFormValues,
 ): SaveMaintenanceTaskRequest {
+  const every = Number(v.every);
   return {
     name: v.name.trim(),
     notes: v.notes.trim() || null,
-    everyPrintHours: optional(v.everyPrintHours),
-    everyDays: optional(v.everyDays),
-    everyPrints: optional(v.everyPrints),
+    everyPrintHours: v.unit === 'hours' ? every : null,
+    everyDays: v.unit === 'days' ? every : null,
+    everyPrints: v.unit === 'prints' ? every : null,
     warnAtPercent: Number(v.warnAtPercent),
     printerIds: v.printerIds,
     ...baselinePayload(v),
+    baselines: baselinesPayload(v, v.printerIds),
   };
 }

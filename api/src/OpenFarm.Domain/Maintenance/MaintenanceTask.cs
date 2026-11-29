@@ -1,8 +1,8 @@
 namespace OpenFarm.Domain.Maintenance;
 
 /// <summary>
-/// A maintenance definition shared by every printer enrolled in it. Due at whichever interval (print hours, days,
-/// prints) comes first; at least one interval is set.
+/// A maintenance definition shared by every printer enrolled in it. Due by exactly one interval: print hours, days or
+/// prints.
 /// </summary>
 public sealed class MaintenanceTask
 {
@@ -33,6 +33,10 @@ public sealed class MaintenanceTask
 
     public DateTimeOffset CreatedAtUtc { get; }
 
+    /// <summary>Exactly one of the three intervals is set.</summary>
+    public static bool HasOneInterval(decimal? everyPrintHours, int? everyDays, int? everyPrints) =>
+        (everyPrintHours is null ? 0 : 1) + (everyDays is null ? 0 : 1) + (everyPrints is null ? 0 : 1) == 1;
+
     public static MaintenanceTask Create(
         string name, string? notes, decimal? everyPrintHours, int? everyDays, int? everyPrints, int warnAtPercent = DefaultWarnAtPercent)
     {
@@ -49,9 +53,9 @@ public sealed class MaintenanceTask
             throw new MaintenanceException($"Name is required and at most {MaxNameLength} characters.");
         }
 
-        if (everyPrintHours is null && everyDays is null && everyPrints is null)
+        if (!HasOneInterval(everyPrintHours, everyDays, everyPrints))
         {
-            throw new MaintenanceException("Set at least one interval.");
+            throw new MaintenanceException("Set exactly one interval.");
         }
 
         if (everyPrintHours <= 0 || everyDays <= 0 || everyPrints <= 0)

@@ -59,7 +59,45 @@ public sealed class ListMaintenanceLogsEndpoint(LogsHandler logs) : Endpoint<Lis
     }
 }
 
-public sealed class SaveMaintenanceTaskRequest : IActivityLoggable
+/// <summary>One printer's own starting point. It replaces the shared last done and carries for that printer only.</summary>
+public sealed class PrinterBaselineRequest
+{
+    public Guid PrinterId { get; set; }
+
+    /// <summary>When it was last done; blank = now. Days are measured from here.</summary>
+    public DateTimeOffset? LastDoneAtUtc { get; set; }
+    public decimal CarryHours { get; set; }
+    public int CarryPrints { get; set; }
+}
+
+/// <summary>A request that signs printers up: one shared baseline, plus an optional own baseline for some of them.</summary>
+public interface IPrinterBaselines
+{
+    List<Guid> PrinterIds { get; }
+    List<PrinterBaselineRequest> Baselines { get; }
+}
+
+internal static class PrinterBaselineRules
+{
+    public static IReadOnlyDictionary<Guid, MaintenanceBaseline> ToMap(this IPrinterBaselines req) =>
+        req.Baselines.ToDictionary(b => b.PrinterId, b => new MaintenanceBaseline(b.LastDoneAtUtc, b.CarryHours, b.CarryPrints));
+
+    public static void AddBaselineRules<T>(this AbstractValidator<T> validator) where T : IPrinterBaselines
+    {
+        validator.RuleForEach(x => x.Baselines).ChildRules(b =>
+        {
+            b.RuleFor(x => x.CarryHours).GreaterThanOrEqualTo(0);
+            b.RuleFor(x => x.CarryPrints).GreaterThanOrEqualTo(0);
+        });
+        validator.RuleFor(x => x.Baselines).NotNull();
+        validator.RuleFor(x => x.Baselines).Must(b => b is null || b.Select(x => x.PrinterId).Distinct().Count() == b.Count)
+            .WithMessage("Each printer can have one baseline.");
+        validator.RuleFor(x => x).Must(x => x.Baselines is null || x.Baselines.All(b => x.PrinterIds?.Contains(b.PrinterId) == true))
+            .WithMessage("A baseline is for a printer that is not being assigned.");
+    }
+}
+
+public sealed class SaveMaintenanceTaskRequest : IActivityLoggable, IPrinterBaselines
 {
     public Guid Id { get; set; }
     public string Name { get; set; } = string.Empty;
@@ -75,6 +113,9 @@ public sealed class SaveMaintenanceTaskRequest : IActivityLoggable
     public decimal CarryHours { get; set; }
     public int CarryPrints { get; set; }
 
+    /// <summary>Create only: printers that start from their own baseline instead of the shared one above.</summary>
+    public List<PrinterBaselineRequest> Baselines { get; set; } = [];
+
     public string EntityType => "MaintenanceTask";
     public string EventType => Id == Guid.Empty ? "MaintenanceTaskCreated" : "MaintenanceTaskEdited";
 
@@ -86,14 +127,15 @@ public sealed class SaveMaintenanceTaskRequestValidator : AbstractValidator<Save
     public SaveMaintenanceTaskRequestValidator()
     {
         RuleFor(x => x.Name).NotEmpty().MaximumLength(MaintenanceTask.MaxNameLength);
-        RuleFor(x => x).Must(x => x.EveryPrintHours is not null || x.EveryDays is not null || x.EveryPrints is not null)
-            .WithMessage("Set at least one interval.");
+        RuleFor(x => x).Must(x => MaintenanceTask.HasOneInterval(x.EveryPrintHours, x.EveryDays, x.EveryPrints))
+            .WithMessage("Set exactly one interval.");
         RuleFor(x => x.EveryPrintHours).GreaterThan(0);
         RuleFor(x => x.EveryDays).GreaterThan(0);
         RuleFor(x => x.EveryPrints).GreaterThan(0);
         RuleFor(x => x.WarnAtPercent).InclusiveBetween(1, 99);
         RuleFor(x => x.CarryHours).GreaterThanOrEqualTo(0);
         RuleFor(x => x.CarryPrints).GreaterThanOrEqualTo(0);
+        this.AddBaselineRules();
     }
 }
 
@@ -106,7 +148,7 @@ public sealed class CreateMaintenanceTaskEndpoint(MaintenanceCommandHandlers com
     {
         req.Id = Guid.Empty;
         var id = await commands.HandleAsync(new CreateMaintenanceTaskCommand(
-            req.Definition, req.PrinterIds, new MaintenanceBaseline(req.LastDoneAtUtc, req.CarryHours, req.CarryPrints)), ct);
+            req.Definition, req.PrinterIds, new MaintenanceBaseline(req.LastDoneAtUtc, req.CarryHours, req.CarryPrints), req.ToMap()), ct);
         Response = MaintenanceTaskResponse.From((await tasks.HandleAsync(new ListMaintenanceTasksQuery(id), ct)).Single());
         HttpContext.Response.StatusCode = StatusCodes.Status201Created;
     }
@@ -146,12 +188,15 @@ public sealed class DeleteMaintenanceTaskEndpoint(MaintenanceCommandHandlers com
     }
 }
 
-public sealed class EnrollPrintersRequest : IActivityLoggable
+public sealed class EnrollPrintersRequest : IActivityLoggable, IPrinterBaselines
 {
     public List<Guid> PrinterIds { get; set; } = [];
     public DateTimeOffset? LastDoneAtUtc { get; set; }
     public decimal CarryHours { get; set; }
     public int CarryPrints { get; set; }
+
+    /// <summary>Printers that start from their own baseline instead of the shared one above.</summary>
+    public List<PrinterBaselineRequest> Baselines { get; set; } = [];
     public string EntityType => "Printer";
     public string EventType => "MaintenanceEnrolled";
 }
@@ -163,6 +208,7 @@ public sealed class EnrollPrintersRequestValidator : AbstractValidator<EnrollPri
         RuleFor(x => x.PrinterIds).NotEmpty();
         RuleFor(x => x.CarryHours).GreaterThanOrEqualTo(0);
         RuleFor(x => x.CarryPrints).GreaterThanOrEqualTo(0);
+        this.AddBaselineRules();
     }
 }
 
@@ -173,7 +219,7 @@ public sealed class EnrollPrintersEndpoint(MaintenanceCommandHandlers commands) 
     public override void Configure() { Post("/api/v1/maintenance/tasks/{id}/enrollments"); Policies("Permission"); }
     public override async Task HandleAsync(EnrollPrintersRequest req, CancellationToken ct) =>
         Response = MaintenanceChangeResponse.ForPrinters(await commands.HandleAsync(new EnrollPrintersCommand(
-            Route<Guid>("id"), req.PrinterIds, new MaintenanceBaseline(req.LastDoneAtUtc, req.CarryHours, req.CarryPrints)), ct));
+            Route<Guid>("id"), req.PrinterIds, new MaintenanceBaseline(req.LastDoneAtUtc, req.CarryHours, req.CarryPrints), req.ToMap()), ct));
 }
 
 public sealed class UnenrollPrinterRequest : IActivityLoggable
@@ -229,7 +275,8 @@ public sealed class EnrollPrinterInTasksEndpoint(MaintenanceCommandHandlers comm
 
 public sealed class RebaselineMaintenanceRequest : IActivityLoggable
 {
-    public DateTimeOffset LastDoneAtUtc { get; set; }
+    /// <summary>Default now.</summary>
+    public DateTimeOffset? LastDoneAtUtc { get; set; }
     public decimal CarryHours { get; set; }
     public int CarryPrints { get; set; }
     public string EntityType => "Printer";
@@ -240,13 +287,12 @@ public sealed class RebaselineMaintenanceRequestValidator : AbstractValidator<Re
 {
     public RebaselineMaintenanceRequestValidator()
     {
-        RuleFor(x => x.LastDoneAtUtc).NotEmpty();
         RuleFor(x => x.CarryHours).GreaterThanOrEqualTo(0);
         RuleFor(x => x.CarryPrints).GreaterThanOrEqualTo(0);
     }
 }
 
-/// <summary>"Set last done": restarts the cycle at <c>lastDoneAtUtc</c> with usage from before tracking.</summary>
+/// <summary>"Set usage": restarts the cycle at <c>lastDoneAtUtc</c> (default now) with the usage carried over.</summary>
 [Permission("maintenance:manage")]
 public sealed class RebaselineMaintenanceEndpoint(MaintenanceCommandHandlers commands)
     : Endpoint<RebaselineMaintenanceRequest, MaintenanceChangeResponse>
