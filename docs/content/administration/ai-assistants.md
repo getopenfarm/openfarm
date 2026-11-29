@@ -3,7 +3,7 @@ title: AI assistants
 description: Connect Claude, ChatGPT, Claude Code, Cursor, VS Code and other MCP clients to OpenFarm by signing in or with an access token.
 ---
 
-OpenFarm runs an [MCP](https://modelcontextprotocol.io) server at `/mcp` on your installation. An AI assistant connected to it can read your farm (printers, the queue, production runs, parts, assemblies, filament stock, fee profiles, maintenance and farm stats) and make the changes you allow. It acts as you, with only the access you give it.
+OpenFarm runs an [MCP](https://modelcontextprotocol.io) server at `/mcp` on your installation. An AI assistant connected to it can read your farm (printers, the queue, production runs, parts, assemblies, filament stock, fee profiles, the cost catalog, maintenance and farm stats) and make the changes you allow. It acts as you, with only the access you give it.
 
 There are two ways to connect:
 
@@ -149,6 +149,7 @@ The assistant sees only the tools that both its access and your account allow. I
 - "I received 10 spools of PLA Basic Black, 1 kg, 22 each." — adds them to stock.
 - "Put the gridfinity parts in Storage/Gridfinity and tag them." — folders, names, tags and assemblies.
 - "Add a Shopee fee profile: 18% commission and 0.50 per order." and "What does the desk set sell for on Shopee?"
+- "I bought a box of 500 M3x8 screws for 12.50. Add it and put 4 on the desk set." — adds the cost catalog item and the assembly line.
 - "Lubricate the rods every 200 print hours on all X1C printers."
 
 ## What the assistant can change
@@ -161,6 +162,7 @@ With the matching access, an assistant can also:
 | Organize library folders, rename and tag parts, add and change assemblies | Organize folders, rename and tag parts, and add or change assemblies | Library: Organize; Parts: Change; Assemblies: Add, Change |
 | Add new spools to stock | Add new spools to stock | Spools: Add |
 | Add and change fee profiles | Add and change fee profiles | Settings: Change fees |
+| Add and change cost catalog items and their prices | Add and change cost catalog items | Non-printed components: Add, Change |
 | Add maintenance tasks, assign them to printers, mark them done | Add and assign maintenance tasks, and mark maintenance done | Maintenance: Change, Mark done |
 | Mark printers ready | Mark printers ready after their plates are cleared | Printers: Mark ready |
 | Cancel a job or stop a running print | Cancel jobs and stop running prints | Print jobs: Cancel |

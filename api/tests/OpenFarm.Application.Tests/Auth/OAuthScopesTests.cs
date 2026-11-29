@@ -16,11 +16,13 @@ public sealed class OAuthScopesTests
         ["filament.read"] = (ScopeTier.Read, ["filaments:list", "spools:list"]),
         ["maintenance.read"] = (ScopeTier.Read, ["maintenance:view"]),
         ["pricing.read"] = (ScopeTier.Read, ["settings:fees:read"]),
+        ["cost-catalog.read"] = (ScopeTier.Read, ["non-printed-components:view"]),
         ["production-runs.write"] = (ScopeTier.Change, ["production-runs:create"]),
         ["library.write"] = (ScopeTier.Change, ["library:manage", "parts:edit", "assemblies:create", "assemblies:edit"]),
         ["filament.write"] = (ScopeTier.Change, ["spools:register"]),
         ["maintenance.write"] = (ScopeTier.Change, ["maintenance:complete", "maintenance:manage"]),
         ["pricing.write"] = (ScopeTier.Change, ["settings:fees:update"]),
+        ["cost-catalog.write"] = (ScopeTier.Change, ["non-printed-components:create", "non-printed-components:edit"]),
         ["printers.ready"] = (ScopeTier.PrinterControl, ["printers:mark-ready"]),
         ["print-jobs.cancel"] = (ScopeTier.PrinterControl, ["print-jobs:cancel"]),
     };

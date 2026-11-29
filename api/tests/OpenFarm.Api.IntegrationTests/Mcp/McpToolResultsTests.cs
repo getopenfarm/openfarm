@@ -95,6 +95,11 @@ public sealed class McpToolResultsTests(McpTestFactory factory) : ProductionTest
             ["fees"] = new object[] { new { name = "Commission", type = "Percent", amount = 18 }, new { name = "Order", type = "Fixed", amount = 0.5 } },
         });
         await Call("openfarm_list_fee_profiles", []);
+        var costItemId = (await Call("openfarm_save_cost_item", new()
+        { ["name"] = "Foam sheet", ["category"] = "packaging", ["unit"] = "square metre", ["packagePrice"] = 6, ["sheetLength"] = 100, ["sheetWidth"] = 50, ["dimensionUnit"] = "cm" }))
+            .GetProperty("costItemId").GetGuid();
+        await Call("openfarm_save_cost_item", new() { ["costItemId"] = costItemId, ["name"] = "Foam sheet 5 mm" });
+        await Call("openfarm_list_cost_items", new() { ["query"] = "foam" });
         await Call("openfarm_quote_assembly", new() { ["assemblyId"] = assemblyId });
         await Call("openfarm_quote_assembly", new() { ["assemblyId"] = assemblyId, ["pricingMode"] = "Markup", ["pricingValue"] = 50 });
 

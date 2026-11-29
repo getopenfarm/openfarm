@@ -120,7 +120,7 @@ Adding a query on `BrowserSessions` means choosing its kind.
 
 ### Scopes
 
-`Application/Auth/OAuthScopes.cs` is a frozen catalog of 14 scopes (`<area>.<tier>`, tiers Read, Change and
+`Application/Auth/OAuthScopes.cs` is a frozen catalog of 16 scopes (`<area>.<tier>`, tiers Read, Change and
 Printer control). `OAuthScopesTests` snapshots every expansion: never widen a released scope, since every app
 already granted it would gain the ability; add a new scope instead (the 2026-11 tool rewrite reshaped them before
 the first release). Fee profiles are the only setting a scope may reach, and `printers.ready` (Mark ready) is
@@ -184,6 +184,7 @@ for agents", the MCP 2025-06-18 tools spec, and the Block, Vercel, WorkOS and Ph
 | Production | `openfarm_plan_production`, `openfarm_list_production_runs`, `openfarm_get_production_run` | `openfarm_queue_production` |
 | Library | `openfarm_search_library`, `openfarm_get_part`, `openfarm_get_assembly` (`expand` for the full tree) | `openfarm_create_library_folder`, `openfarm_rename_library_folder`, `openfarm_move_library_items`, `openfarm_update_parts`, `openfarm_save_assembly` |
 | Pricing | `openfarm_list_fee_profiles`, `openfarm_quote_assembly` | `openfarm_save_fee_profile` |
+| Cost catalog | `openfarm_list_cost_items` (name search; the ids for assembly lines of kind `CostItem`) | `openfarm_save_cost_item` |
 | Maintenance | `openfarm_list_maintenance` | `openfarm_save_maintenance_task`, `openfarm_assign_maintenance`, `openfarm_complete_maintenance` |
 | Filament | `openfarm_list_filaments` (stock + forecast + suggested purchase), `openfarm_list_spools`, `openfarm_get_farm_stats` | `openfarm_register_spools` |
 
@@ -229,7 +230,7 @@ permissions, but cannot call the removed MCP tools.
   the code the FastEndpoints post-processor uses — so rows and live events match REST. Folder and fee-profile
   requests became `IActivityLoggable` for this, which also logs their REST changes.
 - Approval (`McpInstructions.Text`): an explicit request authorizes the routine change it names (library,
-  fee profiles, maintenance setup, spool registration). Cancel needs reviewed
+  fee profiles, cost catalog items, maintenance setup, spool registration). Cancel needs reviewed
   confirmation of that exact job (tested).
 - **Production is previewed, then committed.** `openfarm_plan_production` is read-only and returns a `planToken`: a
   30-minute `ITimeLimitedDataProtector` payload of the lines, each line's `planVersion` and submission id, the
@@ -245,6 +246,12 @@ permissions, but cannot call the removed MCP tools.
   its own and gets its own activity row. The app calls `Idle` Ready and `AwaitingClear` Not ready; the tool contract keeps the
   original names. A printer a person marked not ready (an operator hold) is also `AwaitingClear`, so the same tool releases it
   with the user's word. There is no tool to mark a printer not ready: a hold is the operator's to set.
+- **Cost catalog items** (`openfarm_save_cost_item`) take flat arguments, not REST's `CatalogPricing`: `ItemType` comes from
+  the unit (`CatalogPricing.ItemTypeOf`) and `PricingMode` from which price arguments were passed. On a change, omitted
+  arguments keep their saved values, but the price arguments of one call (`unitPrice`, or `packagePrice` with
+  `packageQuantity` or a sheet size) replace the saved price together, so a package can become a direct price without
+  stale package fields. The icon is left as the person set it. `openfarm_save_assembly` accepts `CostItem` as the line
+  kind (alias of `NonPrintedComponent`). Scopes `cost-catalog.read`/`.write` never include `non-printed-components:delete`.
 - Printer cancellation (`openfarm_cancel_print_job`) returns `{ job, confirmed, note }`: confirmed is false
   until telemetry reports the change, as REST's 202.
 - `openfarm_cancel_print_job` requires `expectedPhase` (`PrintJobPhases.Of`: Queued, Starting, Printing, Paused). A
@@ -293,6 +300,7 @@ ids and unasked questions.
 10. "Lubricate the rods every 200 print hours on all X1C printers; it was done last Monday."
 11. "Make a production run for the market on Friday: 20 keychains and 5 Desk sets."
 12. "What does the Desk set sell for on Shopee, and how much can I discount it?"
+13. "I bought a box of 500 M3x8 screws for 12.50. Add it to the cost catalog and put 4 on the Desk set."
 
 ## Known trade-offs
 

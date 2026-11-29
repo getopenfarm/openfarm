@@ -38,9 +38,11 @@ public sealed class NonPrintedComponentRepository(OpenFarmDbContext dbContext) :
     }
 
     public async Task<(IReadOnlyList<NonPrintedComponent> Components, int TotalCount)> ListCatalogAsync(
-        int page, int pageSize, string? itemType, string? category, OpenFarm.Application.Common.ListSort? sorting, CancellationToken cancellationToken)
+        int page, int pageSize, string? itemType, string? category, OpenFarm.Application.Common.ListSort? sorting, CancellationToken cancellationToken, string? search = null)
     {
         var query = dbContext.NonPrintedComponents.AsQueryable();
+        foreach (var pattern in LikePatterns.Contains(search))
+            query = query.Where(c => EF.Functions.ILike(c.Name, pattern, "\\"));
         if (!string.IsNullOrEmpty(itemType)) query = query.Where(c => c.ItemType == itemType);
         if (!string.IsNullOrEmpty(category)) query = query.Where(c => c.Category == category);
         var total = await query.CountAsync(cancellationToken);

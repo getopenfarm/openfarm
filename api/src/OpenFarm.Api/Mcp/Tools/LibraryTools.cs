@@ -38,8 +38,8 @@ public sealed record McpPartUpdate(
     [property: Description("Tags to remove")] string[]? RemoveTags = null);
 
 public sealed record McpBomLine(
-    [property: Description("Part, Assembly or NonPrintedComponent")] string Kind,
-    [property: Description("The part, sub-assembly or component id")] Guid Id,
+    [property: Description("Part, Assembly or CostItem (also called NonPrintedComponent)")] string Kind,
+    [property: Description("The part or sub-assembly id from openfarm_search_library, or the cost item id from openfarm_list_cost_items")] Guid Id,
     [property: Description("Quantity per assembly; 0 removes the line when updating")] decimal Quantity);
 
 public sealed record McpAssemblyLine(string Kind, Guid Id, string Name, decimal Quantity);
@@ -313,8 +313,9 @@ public static class LibraryTools
         _ => throw new ArgumentException("library must be parts or assemblies."),
     };
 
-    private static string Kind(string kind) => Enum.TryParse<BomLineTargetKind>(kind, ignoreCase: true, out var k) && Enum.IsDefined(k)
-        ? k.ToString() : throw new ArgumentException("kind must be Part, Assembly or NonPrintedComponent.");
+    private static string Kind(string kind) => kind.Equals("CostItem", StringComparison.OrdinalIgnoreCase) ? nameof(BomLineTargetKind.NonPrintedComponent)
+        : Enum.TryParse<BomLineTargetKind>(kind, ignoreCase: true, out var k) && Enum.IsDefined(k)
+        ? k.ToString() : throw new ArgumentException("kind must be Part, Assembly or CostItem.");
 
     private static async Task<PartDetail> PartAsync(RequestContext<CallToolRequestParams> request, Guid partId, CancellationToken ct) =>
         McpTools.Found(await request.Service<IQueryHandler<GetPartQuery, PartDetail?>>().HandleAsync(new GetPartQuery(partId), ct),

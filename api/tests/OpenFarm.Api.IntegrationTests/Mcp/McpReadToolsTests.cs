@@ -4,6 +4,7 @@ using FluentAssertions;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 using OpenFarm.Api.Endpoints.Assemblies;
+using OpenFarm.Api.Endpoints.CostCatalog;
 using OpenFarm.Api.Endpoints.Filaments;
 using OpenFarm.Api.Endpoints.Library;
 using OpenFarm.Api.Endpoints.Maintenance;
@@ -48,6 +49,8 @@ public sealed class McpReadToolsTests(McpTestFactory factory) : IClassFixture<Mc
         ["openfarm_list_fee_profiles"] = [typeof(GetFeesEndpoint)],
         ["openfarm_quote_assembly"] = [typeof(QuoteAssemblyEndpoint), typeof(GetFeesEndpoint)],
         ["openfarm_save_fee_profile"] = [typeof(CreateFeeProfileEndpoint), typeof(EditFeeProfileEndpoint)],
+        ["openfarm_list_cost_items"] = [typeof(ListCostItemsEndpoint)],
+        ["openfarm_save_cost_item"] = [typeof(CreateCostItemEndpoint), typeof(EditCostItemEndpoint)],
         ["openfarm_list_maintenance"] = [typeof(ListMaintenanceTasksEndpoint), typeof(ListMaintenanceEnrollmentsEndpoint)],
         ["openfarm_save_maintenance_task"] = [typeof(CreateMaintenanceTaskEndpoint), typeof(EditMaintenanceTaskEndpoint)],
         ["openfarm_assign_maintenance"] = [typeof(EnrollPrintersEndpoint), typeof(RebaselineMaintenanceEndpoint)],
@@ -144,7 +147,7 @@ public sealed class McpReadToolsTests(McpTestFactory factory) : IClassFixture<Mc
 
         // openfarm_plan_production previews with the permission that queueing needs, so it is left out with openfarm_queue_production.
         tools.Select(t => t.Name).Should().BeEquivalentTo(McpTools.All
-            .Where(t => t.Tool.ProtocolTool.Annotations?.ReadOnlyHint == true && t.Name != "openfarm_plan_production").Select(t => t.Name)).And.HaveCount(16);
+            .Where(t => t.Tool.ProtocolTool.Annotations?.ReadOnlyHint == true && t.Name != "openfarm_plan_production").Select(t => t.Name)).And.HaveCount(17);
         tools.Should().OnlyContain(t => t.ProtocolTool.Annotations!.ReadOnlyHint == true);
     }
 
@@ -157,6 +160,7 @@ public sealed class McpReadToolsTests(McpTestFactory factory) : IClassFixture<Mc
     [InlineData("openfarm_list_spools")]
     [InlineData("openfarm_list_maintenance")]
     [InlineData("openfarm_list_fee_profiles")]
+    [InlineData("openfarm_list_cost_items")]
     public async Task ListToolsReturnTheirResponse(string tool)
     {
         await using var client = await ConnectAsync();
@@ -190,6 +194,7 @@ public sealed class McpReadToolsTests(McpTestFactory factory) : IClassFixture<Mc
         ErrorCode(await client.CallToolAsync("openfarm_list_filaments", new Dictionary<string, object?> { ["coverDays"] = 0 })).Should().Be("INVALID_INPUT");
         ErrorCode(await client.CallToolAsync("openfarm_search_library", new Dictionary<string, object?> { ["library"] = "parts", ["folderId"] = Guid.NewGuid() })).Should().Be("NOT_FOUND");
         ErrorCode(await client.CallToolAsync("openfarm_search_library", new Dictionary<string, object?> { ["library"] = "files" })).Should().Be("INVALID_INPUT");
+        ErrorCode(await client.CallToolAsync("openfarm_list_cost_items", new Dictionary<string, object?> { ["category"] = "Nope" })).Should().Be("INVALID_INPUT");
     }
 
     [Theory]

@@ -101,7 +101,7 @@ public sealed class McpWriteToolsTests(McpTestFactory factory) : ProductionTestC
     {
         var writes = McpTools.All.Where(t => t.Tool.ProtocolTool.Annotations?.ReadOnlyHint != true).ToList();
         writes.Select(t => t.Name).Should().BeEquivalentTo("openfarm_mark_printers_ready", "openfarm_cancel_print_job", "openfarm_queue_production", "openfarm_create_library_folder", "openfarm_rename_library_folder",
-            "openfarm_move_library_items", "openfarm_update_parts", "openfarm_save_assembly", "openfarm_save_fee_profile", "openfarm_save_maintenance_task", "openfarm_assign_maintenance",
+            "openfarm_move_library_items", "openfarm_update_parts", "openfarm_save_assembly", "openfarm_save_fee_profile", "openfarm_save_cost_item", "openfarm_save_maintenance_task", "openfarm_assign_maintenance",
             "openfarm_complete_maintenance", "openfarm_register_spools");
         writes.Should().OnlyContain(t => t.Tool.ProtocolTool.Annotations!.DestructiveHint != null && t.Tool.ProtocolTool.Annotations.ReadOnlyHint == false);
         foreach (var name in new[] { "openfarm_cancel_print_job" })
@@ -261,6 +261,53 @@ public sealed class McpWriteToolsTests(McpTestFactory factory) : ProductionTestC
         quote.GetProperty("pricing").GetString().Should().Be("Markup 100%");
         quote.GetProperty("profiles").GetArrayLength().Should().BeGreaterThan(0);
         quote.GetProperty("costs").EnumerateArray().Select(c => c.GetProperty("name").GetString()).Should().Contain("Filament");
+    }
+
+    [Fact]
+    public async Task SaveCostItem_PricesByPackage_MergesEdits_AndFeedsAssemblyLines()
+    {
+        var browser = await ClientAsync();
+        await using var client = await ConnectAsync(browser, "non-printed-components:view", "non-printed-components:create", "non-printed-components:edit",
+            "assemblies:create", "assemblies:edit");
+        var name = $"M3x8 screw {Guid.NewGuid():N}";
+
+        var created = await client.CallToolAsync("openfarm_save_cost_item", new Dictionary<string, object?>
+        { ["name"] = name, ["packagePrice"] = 12.5m, ["packageQuantity"] = 500, ["packageLabel"] = "Box of 500" });
+        created.IsError.Should().NotBe(true, string.Join("", created.Content.OfType<TextContentBlock>().Select(c => c.Text)));
+        var item = created.StructuredContent!.Value;
+        var id = item.GetProperty("costItemId").GetGuid();
+        item.GetProperty("unitPrice").GetDecimal().Should().Be(0.025m);
+        item.GetProperty("pricingMode").GetString().Should().Be("Package");
+
+        var found = (await client.CallToolAsync("openfarm_list_cost_items", new Dictionary<string, object?> { ["query"] = $"m3x8 {name[^32..]}" }))
+            .StructuredContent!.Value.GetProperty("items");
+        found.EnumerateArray().Select(i => i.GetProperty("costItemId").GetGuid()).Should().Equal(id);
+
+        var edited = (await client.CallToolAsync("openfarm_save_cost_item", new Dictionary<string, object?> { ["costItemId"] = id, ["unitPrice"] = 0.03m }))
+            .StructuredContent!.Value;
+        edited.GetProperty("name").GetString().Should().Be(name);
+        edited.GetProperty("pricingMode").GetString().Should().Be("Direct");
+        edited.TryGetProperty("packagePrice", out _).Should().BeFalse();
+
+        ErrorOf(await client.CallToolAsync("openfarm_save_cost_item", new Dictionary<string, object?> { ["costItemId"] = id, ["unitPrice"] = 1, ["packagePrice"] = 2 }))
+            .GetProperty("code").GetString().Should().Be("INVALID_INPUT");
+
+        var part = await PartAsync();
+        var assembly = await client.CallToolAsync("openfarm_save_assembly", new Dictionary<string, object?>
+        {
+            ["name"] = $"Kit {Guid.NewGuid():N}",
+            ["lines"] = new object[] { new { kind = "part", id = part.Id, quantity = 1 }, new { kind = "CostItem", id, quantity = 4 } },
+        });
+        assembly.IsError.Should().NotBe(true, string.Join("", assembly.Content.OfType<TextContentBlock>().Select(c => c.Text)));
+        assembly.StructuredContent!.Value.GetProperty("lines").EnumerateArray().Should().Contain(l => l.GetProperty("id").GetGuid() == id);
+
+        ErrorOf(await client.CallToolAsync("openfarm_save_cost_item", new Dictionary<string, object?> { ["costItemId"] = id, ["unit"] = "Gram" }))
+            .GetProperty("code").GetString().Should().Be("INVALID_INPUT");
+
+        using var check = Factory.Services.CreateScope();
+        var events = await check.ServiceProvider.GetRequiredService<OpenFarmDbContext>().ActivityLogEntries.AsNoTracking()
+            .Where(a => a.Details!.Via!.Kind == "Token" && a.EntityId == id.ToString()).Select(a => a.EventType).ToListAsync();
+        events.Should().Contain(["NonPrintedComponentCreated", "NonPrintedComponentEdited"]);
     }
 
     private static readonly string[] BinsTag = ["bins"];

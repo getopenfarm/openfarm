@@ -23,6 +23,7 @@ public static class McpTools
         .. ProductionTools.All,
         .. LibraryTools.All,
         .. PricingTools.All,
+        .. CostCatalogTools.All,
         .. MaintenanceTools.All,
         .. FilamentTools.All,
     ];
