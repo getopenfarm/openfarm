@@ -47,10 +47,11 @@ public static class QueueTools
     public static readonly McpToolSpec[] All =
     [
         McpTools.Read("openfarm_list_print_jobs", "List print jobs",
-            "Print jobs in dispatch order with part, printer and run names, phase, units and why a waiting job was not sent, plus counts per status. "
+            "Print jobs with part, printer and run names, phase, units and why a waiting job was not sent, plus counts per status. "
+            + "OpenFarm jobs use dispatch order. Filtering by Completed, Failed or Cancelled shows the latest outcomes first. "
             + "Use search to find a part's jobs. " + McpTools.PagingNote,
             async (RequestContext<CallToolRequestParams> request,
-                [Description("queue (default): jobs OpenFarm sends; backfill: unlimited work; external: prints a printer started itself, newest first")] string? view = null,
+                [Description("queue (default): jobs OpenFarm sends; backfill: unlimited work; external: prints a printer started itself, newest starts first unless filtering by outcome")] string? view = null,
                 [Description("InProgress (printing or paused), Queued, Printing, Paused, Completed, Failed or Cancelled")] string? status = null,
                 [Description("Matches the part name, or the print name for external")] string? search = null,
                 [Description(McpTools.PageArg)] int? page = null,

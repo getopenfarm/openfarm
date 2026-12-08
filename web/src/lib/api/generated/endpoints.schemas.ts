@@ -3826,6 +3826,10 @@ export type OpenFarmApiEndpointsPrintJobsListQueueJobsEndpointParams = {
    * @nullable
    */
   search?: string | null;
+  /**
+   * @nullable
+   */
+  includeMatching?: boolean | null;
 };
 
 export type OpenFarmApiEndpointsPartsListPartsEndpointParams = {

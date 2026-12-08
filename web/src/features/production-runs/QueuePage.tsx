@@ -1,9 +1,9 @@
 /** biome-ignore-all lint/a11y/useSemanticElements: ARIA table elements allow independently scrolling, virtualized row groups with a shared column header. */
 /** biome-ignore-all lint/a11y/useFocusableInteractive: This is a static table, not an interactive grid; links and action buttons provide keyboard access. */
 import { useQueryClient } from '@tanstack/react-query';
-import { GripVerticalIcon, InfoIcon } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router';
+import { GripVerticalIcon } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useLocation, useSearchParams } from 'react-router';
 import { toast } from 'sonner';
 import { DataTableSearch } from '@/components/data-table/DataTableSearch';
 import {
@@ -14,10 +14,9 @@ import {
 import { EmptyState, ErrorState } from '@/components/empty-state/EmptyState';
 import { Page } from '@/components/page/Page';
 import { PageHeader } from '@/components/page-header/PageHeader';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsTrigger } from '@/components/ui/tabs';
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { extractErrorDetail } from '@/lib/api/extractErrorDetail';
 import type {
   ListQueueJobsResponse,
@@ -37,8 +36,11 @@ import {
   QueueJobActions,
   type RemoteAction,
 } from './components/QueueJobActions';
+import { QueueJobStatus } from './components/QueueJobStatus';
 import {
+  QUEUE_COLUMN_COUNT,
   QUEUE_COLUMNS,
+  QUEUE_HEADERS,
   QueueTableCell,
   QueueTableSection,
 } from './components/QueueTableSection';
@@ -54,6 +56,46 @@ const STATUSES = [
 ];
 const GROUPS = ['queue', 'backfill', 'external'] as const;
 type Group = (typeof GROUPS)[number];
+const PAGE_PARAM = {
+  queue: 'page',
+  backfill: 'backfillPage',
+  external: 'externalPage',
+};
+const SIZE_PARAM = {
+  queue: 'pageSize',
+  backfill: 'backfillPageSize',
+  external: 'externalPageSize',
+};
+const DEFAULT_PAGE_SIZE = 50;
+const REPLACE_FILTERS = { replace: true, preventScrollReset: true };
+
+function readPage(params: URLSearchParams, group: Group) {
+  const page = Number(params.get(PAGE_PARAM[group]));
+  // Keep the API offset within the signed 32-bit range at every supported size.
+  return Number.isInteger(page) && page > 0 && page * 100 <= 2_147_483_647
+    ? page
+    : 1;
+}
+
+function readPageSize(params: URLSearchParams, group: Group) {
+  const size = Number(params.get(SIZE_PARAM[group]));
+  return [10, 25, 50, 100].includes(size) ? size : DEFAULT_PAGE_SIZE;
+}
+
+function setPageParam(params: URLSearchParams, group: Group, page: number) {
+  if (page === 1) params.delete(PAGE_PARAM[group]);
+  else params.set(PAGE_PARAM[group], String(page));
+}
+
+function resetPages(params: URLSearchParams) {
+  for (const group of GROUPS) params.delete(PAGE_PARAM[group]);
+}
+
+function setSearchParam(params: URLSearchParams, search: string) {
+  if (search.trim()) params.set('q', search);
+  else params.delete('q');
+}
+
 const LABELS = {
   queue: 'Finite jobs',
   backfill: 'Backfill jobs',
@@ -72,20 +114,40 @@ export function QueuePage() {
   const finiteScrollRef = useRef<HTMLDivElement>(null);
   const backfillScrollRef = useRef<HTMLDivElement>(null);
   const externalScrollRef = useRef<HTMLDivElement>(null);
-  const [status, setStatus] = useState<string>('Queued');
-  const [search, setSearch] = useState('');
+  const resetScroll = useCallback(() => {
+    finiteScrollRef.current?.scrollTo?.(0, 0);
+    backfillScrollRef.current?.scrollTo?.(0, 0);
+    externalScrollRef.current?.scrollTo?.(0, 0);
+  }, []);
+  const [params, setParams] = useSearchParams();
+  const { search: queueSearch } = useLocation();
+  const status =
+    STATUSES.find(({ value }) => value === params.get('tab'))?.value ??
+    'Queued';
+  const search = params.get('q') ?? '';
+  const [searchDraft, setSearchDraft] = useState({
+    value: search,
+    applied: search,
+  });
+  if (searchDraft.applied !== search)
+    setSearchDraft({ value: search, applied: search });
+  const debouncedSearch = useDebouncedValue(searchDraft.value, 250);
   const [backfillCollapsedOverride, setBackfillCollapsedOverride] = useState<
     boolean | null
   >(null);
   const [externalCollapsedOverride, setExternalCollapsedOverride] = useState<
     boolean | null
   >(null);
-  const [pageSizes, setPageSizes] = useState({
-    queue: 50,
-    backfill: 50,
-    external: 50,
-  });
-  const [pages, setPages] = useState({ queue: 1, backfill: 1, external: 1 });
+  const pageSizes = {
+    queue: readPageSize(params, 'queue'),
+    backfill: readPageSize(params, 'backfill'),
+    external: readPageSize(params, 'external'),
+  };
+  const pages = {
+    queue: readPage(params, 'queue'),
+    backfill: readPage(params, 'backfill'),
+    external: readPage(params, 'external'),
+  };
   const [dragged, setDragged] = useState<{
     jobId: string;
     group: Group;
@@ -102,26 +164,24 @@ export function QueuePage() {
       return next;
     }),
   );
+  const queueFilters = { status, search, includeMatching: false };
   const finiteQuery = useOpenFarmApiEndpointsPrintJobsListQueueJobsEndpoint({
+    ...queueFilters,
     view: 'queue',
     page: pages.queue,
     pageSize: pageSizes.queue,
-    status,
-    search,
   });
   const backfillQuery = useOpenFarmApiEndpointsPrintJobsListQueueJobsEndpoint({
+    ...queueFilters,
     view: 'backfill',
     page: pages.backfill,
     pageSize: pageSizes.backfill,
-    status,
-    search,
   });
   const externalQuery = useOpenFarmApiEndpointsPrintJobsListQueueJobsEndpoint({
+    ...queueFilters,
     view: 'external',
     page: pages.external,
     pageSize: pageSizes.external,
-    status,
-    search,
   });
   const scrollRefs = {
     queue: finiteScrollRef,
@@ -158,7 +218,8 @@ export function QueuePage() {
   const printers =
     useOpenFarmApiEndpointsPrintersListFleetEndpoint().data?.data?.printers ??
     [];
-  const canReorder = status === 'Queued' && !search.trim();
+  const canReorder =
+    status === 'Queued' && !search.trim() && !searchDraft.value.trim();
   const reorder = useOpenFarmApiEndpointsPrintJobsReorderPrintJobEndpoint({
     mutation: {
       onSuccess: () =>
@@ -171,38 +232,70 @@ export function QueuePage() {
     },
   });
 
-  // A removal or live transition can invalidate the last page in any section.
-  useEffect(() => {
-    setPages((previous) => {
-      const lastPage = (
-        data: ListQueueJobsResponse | undefined,
-        group: Group,
-      ) =>
-        data
-          ? Math.min(
-              previous[group],
-              Math.max(1, Math.ceil((data.totalCount ?? 0) / pageSizes[group])),
-            )
-          : previous[group];
-      const next = {
-        queue: lastPage(finiteData, 'queue'),
-        backfill: lastPage(backfillData, 'backfill'),
-        external: lastPage(externalData, 'external'),
-      };
-      return GROUPS.every((group) => next[group] === previous[group])
-        ? previous
-        : next;
-    });
-  }, [finiteData, backfillData, externalData, pageSizes]);
+  const finiteTotal = finiteQuery.isFetching
+    ? undefined
+    : finiteData?.totalCount;
+  const backfillTotal = backfillQuery.isFetching
+    ? undefined
+    : backfillData?.totalCount;
+  const externalTotal = externalQuery.isFetching
+    ? undefined
+    : externalData?.totalCount;
 
-  function resetFilters(nextStatus: string, nextSearch: string) {
-    setStatus(nextStatus);
-    setSearch(nextSearch);
-    setPages({ queue: 1, backfill: 1, external: 1 });
+  useEffect(() => {
+    const next = new URLSearchParams(params);
+    if (debouncedSearch === searchDraft.value && debouncedSearch !== search) {
+      setSearchParam(next, debouncedSearch);
+      resetPages(next);
+      resetScroll();
+    } else {
+      // A removal or live transition can invalidate the last page in a section.
+      const totals = {
+        queue: finiteTotal,
+        backfill: backfillTotal,
+        external: externalTotal,
+      };
+      for (const group of GROUPS) {
+        const total = totals[group];
+        if (total === undefined) continue;
+        const last = Math.max(
+          1,
+          Math.ceil(total / readPageSize(params, group)),
+        );
+        if (readPage(params, group) > last) setPageParam(next, group, last);
+      }
+    }
+    if (next.toString() !== params.toString()) setParams(next, REPLACE_FILTERS);
+  }, [
+    params,
+    setParams,
+    search,
+    searchDraft.value,
+    debouncedSearch,
+    finiteTotal,
+    backfillTotal,
+    externalTotal,
+    resetScroll,
+  ]);
+
+  function changeTab(nextStatus: string) {
+    const next = new URLSearchParams(params);
+    if (nextStatus === 'Queued') next.delete('tab');
+    else next.set('tab', nextStatus);
+    setSearchParam(next, searchDraft.value);
+    resetPages(next);
     setDragged(null);
-    finiteScrollRef.current?.scrollTo?.(0, 0);
-    backfillScrollRef.current?.scrollTo?.(0, 0);
-    externalScrollRef.current?.scrollTo?.(0, 0);
+    setParams(next, REPLACE_FILTERS);
+    resetScroll();
+  }
+
+  function changePage(group: Group, page: number, size?: number) {
+    const next = new URLSearchParams(params);
+    setPageParam(next, group, page);
+    if (size === DEFAULT_PAGE_SIZE) next.delete(SIZE_PARAM[group]);
+    else if (size !== undefined) next.set(SIZE_PARAM[group], String(size));
+    setParams(next, REPLACE_FILTERS);
+    scrollRefs[group].current?.scrollTo?.(0, 0);
   }
   function count(value: string) {
     if (
@@ -245,15 +338,18 @@ export function QueuePage() {
         <Tabs
           className="min-h-0 flex-1 gap-4"
           value={status}
-          onValueChange={(value) => resetFilters(value, search)}
+          onValueChange={changeTab}
         >
           <DataTableToolbar
             search={
               <DataTableSearch
                 label="Search jobs by part name"
                 placeholder="Search jobs by part name…"
-                value={search}
-                onValueChange={(value) => resetFilters(status, value)}
+                value={searchDraft.value}
+                onValueChange={(value) => {
+                  setSearchDraft({ value, applied: search });
+                  setDragged(null);
+                }}
               />
             }
           >
@@ -274,7 +370,7 @@ export function QueuePage() {
               <div
                 role="table"
                 aria-label="Queue"
-                aria-colcount={6}
+                aria-colcount={QUEUE_COLUMN_COUNT}
                 className="flex min-h-0 min-w-[900px] flex-1 flex-col text-sm"
               >
                 <div role="rowgroup" className="shrink-0 bg-muted">
@@ -283,17 +379,15 @@ export function QueuePage() {
                     className="grid h-10"
                     style={{ gridTemplateColumns: QUEUE_COLUMNS }}
                   >
-                    {['Job', 'Units', 'Printer', 'Status', 'Actions'].map(
-                      (label) => (
-                        <div
-                          role="columnheader"
-                          key={label}
-                          className="flex items-center px-2 font-medium"
-                        >
-                          {label}
-                        </div>
-                      ),
-                    )}
+                    {QUEUE_HEADERS.map((label) => (
+                      <div
+                        role="columnheader"
+                        key={label}
+                        className="flex items-center px-2 font-medium"
+                      >
+                        {label}
+                      </div>
+                    ))}
                   </div>
                 </div>
                 <div
@@ -336,25 +430,12 @@ export function QueuePage() {
                         totalCount={data?.totalCount ?? 0}
                         page={pages[group]}
                         pageSize={pageSizes[group]}
-                        onPageSizeChange={(size) => {
-                          setPageSizes((previous) => ({
-                            ...previous,
-                            [group]: size,
-                          }));
-                          setPages((previous) => ({ ...previous, [group]: 1 }));
-                          scrollRefs[group].current?.scrollTo?.(0, 0);
-                        }}
+                        onPageSizeChange={(size) => changePage(group, 1, size)}
                         isFetching={query.isFetching}
                         isError={query.isError}
                         isLoading={query.isLoading}
                         scrollRef={scrollRefs[group]}
-                        onPageChange={(page) => {
-                          setPages((previous) => ({
-                            ...previous,
-                            [group]: page,
-                          }));
-                          scrollRefs[group].current?.scrollTo?.(0, 0);
-                        }}
+                        onPageChange={(page) => changePage(group, page)}
                         feedback={
                           query.isLoading ? (
                             <Skeleton className="h-32 w-full" />
@@ -425,6 +506,7 @@ export function QueuePage() {
                               <ExternalPrintCells
                                 job={job}
                                 printerName={printer?.name}
+                                queueSearch={queueSearch}
                               />
                             );
                           return (
@@ -443,6 +525,7 @@ export function QueuePage() {
                                 <div className="min-w-0">
                                   <Link
                                     to={`/jobs/${job.jobId}`}
+                                    state={{ queueSearch }}
                                     className="font-medium hover:underline"
                                   >
                                     {job.partName}
@@ -470,7 +553,9 @@ export function QueuePage() {
                                   </Link>
                                 ) : (
                                   <span className="text-muted-foreground">
-                                    Automatic assignment
+                                    {job.status === 'Queued'
+                                      ? 'Automatic assignment'
+                                      : 'No printer recorded'}
                                   </span>
                                 )}
                                 {job.pinnedPrinterId &&
@@ -479,39 +564,8 @@ export function QueuePage() {
                                       Pinned
                                     </span>
                                   )}
-                                <JobMatchingDialog
-                                  jobId={job.jobId ?? ''}
-                                  trigger={
-                                    <Button
-                                      variant="link"
-                                      size="sm"
-                                      className="h-auto justify-start gap-1 px-0 text-left text-xs whitespace-normal"
-                                      title={job.blockingReason ?? undefined}
-                                    >
-                                      <InfoIcon className="size-3.5" />
-                                      {job.isBlocked ? (
-                                        'Waiting for printer'
-                                      ) : job.status === 'Queued' ? (
-                                        <JobSendLabel
-                                          jobId={job.jobId ?? ''}
-                                          fallback={
-                                            job.dispatchedPrinterId
-                                              ? job.lastBlockReason
-                                                ? 'Waiting for printer to start'
-                                                : 'Dispatching…'
-                                              : 'Matching printer available'
-                                          }
-                                        />
-                                      ) : (
-                                        'Printer matching'
-                                      )}
-                                    </Button>
-                                  }
-                                />
-                                {job.status === 'Queued' && (
-                                  <JobSendDetail jobId={job.jobId ?? ''} />
-                                )}
-                                {!job.isBlocked && job.lastBlockReason && (
+                                <JobMatchingDialog jobId={job.jobId ?? ''} />
+                                {job.lastBlockReason && (
                                   <span
                                     className="line-clamp-2 text-status-attention text-xs"
                                     title={job.lastBlockReason}
@@ -520,18 +574,25 @@ export function QueuePage() {
                                   </span>
                                 )}
                               </QueueTableCell>
-                              <QueueTableCell className="flex flex-col items-start justify-center gap-1 whitespace-normal">
-                                <Badge
-                                  variant={
-                                    job.status === 'Failed'
-                                      ? 'destructive'
-                                      : job.status === 'Printing'
-                                        ? 'default'
-                                        : 'secondary'
-                                  }
-                                >
-                                  {job.status}
-                                </Badge>
+                              <QueueJobStatus job={job}>
+                                {job.status === 'Queued' && (
+                                  <>
+                                    <span className="text-xs text-muted-foreground empty:hidden">
+                                      <JobSendLabel
+                                        jobId={job.jobId ?? ''}
+                                        fallback={
+                                          job.phase === 'Starting' ||
+                                          job.dispatchedPrinterId
+                                            ? job.lastBlockReason
+                                              ? 'Waiting for printer to start'
+                                              : 'Dispatching…'
+                                            : ''
+                                        }
+                                      />
+                                    </span>
+                                    <JobSendDetail jobId={job.jobId ?? ''} />
+                                  </>
+                                )}
                                 {request && (
                                   <span
                                     role="status"
@@ -545,7 +606,7 @@ export function QueuePage() {
                                     requested…
                                   </span>
                                 )}
-                              </QueueTableCell>
+                              </QueueJobStatus>
                               <QueueTableCell className="flex items-center justify-end">
                                 <QueueJobActions
                                   job={job}

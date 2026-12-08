@@ -19,7 +19,9 @@ public sealed class GetQueueJobsQueryHandler(
 
         var (jobs, totalCount, statusCounts) = await jobRepository.ListQueueAsync(query.BackfillOnly, query.Page, query.PageSize, cancellationToken, query.Status, query.Search);
 
-        var eligibleIds = await eligibilityQuery.GetEligibleJobIdsAsync(jobs, cancellationToken);
+        var eligibleIds = query.IncludeMatching
+            ? await eligibilityQuery.GetEligibleJobIdsAsync(jobs, cancellationToken)
+            : null;
         var runLabelCache = new Dictionary<Guid, (Guid? RunId, string DisplayLabel, bool IsOpen)>();
         var items = new List<QueueJobRow>();
 
@@ -42,7 +44,8 @@ public sealed class GetQueueJobsQueryHandler(
             }
 
             // FR-007c and the rest of matching: a queued, unsent job no printer can take now.
-            var isBlocked = job.Status == PrintJobStatus.Queued && job.DispatchedAtUtc is null && !eligibleIds.Contains(job.Id);
+            var isBlocked = eligibleIds is not null && job.Status == PrintJobStatus.Queued &&
+                job.DispatchedAtUtc is null && !eligibleIds.Contains(job.Id);
 
             items.Add(new QueueJobRow(
                 job.Id, job.QueuePosition, job.Status, job.AssignmentMode, job.PinnedPrinterId, job.PrinterId,

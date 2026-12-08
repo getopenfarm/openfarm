@@ -35,6 +35,34 @@ public class ExternalPrintHistoryTests(ProductionTestFactory factory) : Producti
     private static async Task<List<QueueJobRowResponse>> ListAsync(HttpClient client, string query) =>
         (await client.GetFromJsonAsync<ListQueueJobsResponse>($"/api/v1/print-jobs?{query}&pageSize=1000"))!.Items;
 
+    [Fact]
+    public async Task CompletedPrinterStartedPrintsArePagedByEndTime()
+    {
+        var client = await ClientAsync();
+        var printer = await PrinterAsync();
+        var name = $"History {Guid.NewGuid():N}";
+        var startedFirst = ExternalPrint.Start(printer.Id, name);
+        var startedLast = ExternalPrint.Start(printer.Id, name);
+        using (var scope = Factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<OpenFarmDbContext>();
+            var now = DateTimeOffset.UtcNow;
+            db.ExternalPrints.AddRange(startedFirst, startedLast);
+            db.Entry(startedFirst).Property(print => print.StartedAtUtc).CurrentValue = now.AddHours(-2);
+            db.Entry(startedLast).Property(print => print.StartedAtUtc).CurrentValue = now.AddHours(-1);
+            startedFirst.MarkCompleted(now.AddMinutes(-5));
+            startedLast.MarkCompleted(now.AddMinutes(-10));
+            await db.SaveChangesAsync();
+        }
+
+        var path = $"/api/v1/print-jobs?view=external&status=Completed&pageSize=1&search={Uri.EscapeDataString(name)}";
+        var newest = await client.GetFromJsonAsync<ListQueueJobsResponse>(path);
+        newest!.TotalCount.Should().Be(2);
+        newest.Items.Select(item => item.JobId).Should().Equal(startedFirst.Id);
+        var next = await client.GetFromJsonAsync<ListQueueJobsResponse>($"{path}&page=2");
+        next!.Items.Select(item => item.JobId).Should().Equal(startedLast.Id);
+    }
+
     private async Task UpdatePrinterAsync(Guid printerId, Action<Printer> update)
     {
         using var scope = Factory.Services.CreateScope();

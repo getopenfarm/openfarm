@@ -693,10 +693,13 @@ function runLabel(run: Run) {
       : `${names[0]} ×${run.lines[0].quantity}`;
   return `${run.lines.length} lines — ${names.join(', ')}`;
 }
-function jobRow(job: Job): QueueJobRowResponse {
+function jobRow(job: Job, includeMatching: boolean): QueueJobRowResponse {
   const p = partById(job.partId);
   const run = runById(job.runId);
-  const pinnedBusy =
+  const blocked =
+    includeMatching &&
+    job.status === 'Queued' &&
+    !job.printerId &&
     job.assignment === 'Pinned' &&
     printerById(job.pinnedPrinterId)?.status !== 'Idle';
   return {
@@ -706,9 +709,8 @@ function jobRow(job: Job): QueueJobRowResponse {
     assignmentMode: job.assignment,
     pinnedPrinterId: job.pinnedPrinterId,
     dispatchedPrinterId: job.printerId,
-    isBlocked: job.status === 'Queued' && !job.printerId && pinnedBusy,
-    blockingReason:
-      job.status === 'Queued' && pinnedBusy ? matching(job).summary : null,
+    isBlocked: blocked,
+    blockingReason: blocked ? matching(job).summary : null,
     sourcePartAvailable: true,
     snapshotState: 'Ready',
     snapshotRecoveryReason: null,
@@ -1693,17 +1695,25 @@ route(
 route('GET', '/print-jobs', ({ query }): ListQueueJobsResponse => {
   const view = queueView(query).filter((j) => matchesSearch(j.name, query));
   const external = (query.get('view') ?? '') === 'external';
-  const list = byStatus(view, query.get('status')).sort((a, b) =>
-    external
-      ? Date.parse(b.startedAt ?? '') - Date.parse(a.startedAt ?? '')
-      : (a.position ?? 1e9) - (b.position ?? 1e9) ||
-        Date.parse(b.endedAt ?? '0') - Date.parse(a.endedAt ?? '0'),
-  );
+  const status = query.get('status');
+  const history =
+    status === 'Completed' || status === 'Failed' || status === 'Cancelled';
+  const timestamp = (value: string | null) =>
+    value ? Date.parse(value) : Number.NEGATIVE_INFINITY;
+  const list = byStatus(view, status).sort((a, b) => {
+    const order = history
+      ? timestamp(b.endedAt) - timestamp(a.endedAt)
+      : external
+        ? timestamp(b.startedAt) - timestamp(a.startedAt)
+        : (a.position ?? 1e9) - (b.position ?? 1e9);
+    return order || a.id.localeCompare(b.id);
+  });
+  const includeMatching = query.get('includeMatching') !== 'false';
   const statusCounts: Record<string, number> = {};
   for (const j of view)
     statusCounts[j.status] = (statusCounts[j.status] ?? 0) + 1;
   return {
-    items: page(list, query, 50).map(jobRow),
+    items: page(list, query, 50).map((job) => jobRow(job, includeMatching)),
     totalCount: list.length,
     statusCounts,
   };

@@ -17,6 +17,8 @@ import { QueuePagination } from './QueuePagination';
 
 export const QUEUE_COLUMNS =
   'minmax(260px, 2fr) 80px minmax(220px, 1.5fr) 140px 80px';
+export const QUEUE_HEADERS = ['Job', 'Units', 'Printer', 'Status', 'Actions'];
+export const QUEUE_COLUMN_COUNT = QUEUE_HEADERS.length;
 
 export function QueueTableCell({ className, ...props }: ComponentProps<'div'>) {
   return <div role="cell" className={cn('p-2', className)} {...props} />;
@@ -95,7 +97,11 @@ export function QueueTableSection({
       className="flex min-h-0 flex-col overflow-hidden border-t"
     >
       <div role="row" className="shrink-0 bg-muted/40">
-        <div role="cell" aria-colspan={6} className="font-medium">
+        <div
+          role="cell"
+          aria-colspan={QUEUE_COLUMN_COUNT}
+          className="font-medium"
+        >
           {onToggle ? (
             <button
               type="button"
@@ -126,7 +132,7 @@ export function QueueTableSection({
         >
           {isLoading || isError || !jobs.length ? (
             <div role="row">
-              <div role="cell" aria-colspan={6}>
+              <div role="cell" aria-colspan={QUEUE_COLUMN_COUNT}>
                 {feedback}
               </div>
             </div>
@@ -158,7 +164,7 @@ export function QueueTableSection({
           )}
         </div>
         <div role="row" className="shrink-0 border-t bg-background">
-          <div role="cell" aria-colspan={6}>
+          <div role="cell" aria-colspan={QUEUE_COLUMN_COUNT}>
             <QueuePagination
               label={label}
               page={page}

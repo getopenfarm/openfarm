@@ -18,6 +18,9 @@ public sealed class ListQueueJobsRequest
     public string? Status { get; set; }
 
     public string? Search { get; set; }
+
+    /// <summary>Whether to evaluate printer matching for this page. Defaults to true.</summary>
+    public bool? IncludeMatching { get; set; }
 }
 
 public sealed class ListQueueJobsValidator : Validator<ListQueueJobsRequest>
@@ -47,7 +50,7 @@ public sealed class ListQueueJobsResponse
     };
 }
 
-/// <summary>GET /api/v1/print-jobs?view=queue|backfill|external — the flat, QueuePosition-ordered "dispatch order" lens (FR-008); "external" lists prints the printer started itself, newest first.</summary>
+/// <summary>Lists OpenFarm jobs in dispatch order or printer-started prints by newest start. For a terminal status, all views show the latest outcomes first.</summary>
 [Permission("print-jobs:view")]
 public sealed class ListQueueJobsEndpoint(IQueryHandler<GetQueueJobsQuery, QueueJobsPage> handler)
     : Endpoint<ListQueueJobsRequest, ListQueueJobsResponse>
@@ -65,7 +68,8 @@ public sealed class ListQueueJobsEndpoint(IQueryHandler<GetQueueJobsQuery, Queue
         var backfillOnly = string.Equals(req.View, "backfill", StringComparison.OrdinalIgnoreCase);
         var externalOnly = string.Equals(req.View, "external", StringComparison.OrdinalIgnoreCase);
 
-        var result = await handler.HandleAsync(new GetQueueJobsQuery(page, pageSize, backfillOnly, req.Status, req.Search, externalOnly), ct);
+        var result = await handler.HandleAsync(
+            new GetQueueJobsQuery(page, pageSize, backfillOnly, req.Status, req.Search, externalOnly, IncludeMatching: req.IncludeMatching ?? true), ct);
 
         Response = ListQueueJobsResponse.From(result);
     }
