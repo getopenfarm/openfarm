@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { FilamentProfileAssignmentInput } from '@/lib/api/generated/endpoints.schemas';
@@ -94,12 +94,13 @@ describe('VariantDialog', () => {
     const { onSave } = renderDialog();
     await user.clear(screen.getByLabelText('Name'));
     await user.type(screen.getByLabelText('Name'), 'Jade White');
-    expect(screen.queryByLabelText('Hex color')).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Custom' }));
+    fireEvent.change(screen.getByLabelText('Choose color'), {
+      target: { value: '#aabbcc' },
+    });
+    expect(screen.getByLabelText('Hex color')).toHaveValue('#aabbcc');
     await user.clear(screen.getByLabelText('Hex color'));
     await user.type(screen.getByLabelText('Hex color'), ' A1B2C3 ');
-    expect(screen.getByLabelText('Selected color #a1b2c3')).toBeVisible();
-    await user.keyboard('{Escape}');
+    expect(screen.getByLabelText('Choose color')).toHaveValue('#a1b2c3');
     await user.selectOptions(
       screen.getByLabelText('P1S · 0.4 mm profile'),
       'silk',
@@ -121,13 +122,12 @@ describe('VariantDialog', () => {
     );
     await user.click(screen.getByRole('button', { name: 'Red' }));
     expect(screen.getByLabelText('Name')).toHaveValue('Jade White');
-    expect(screen.getByLabelText('Selected color #ef4444')).toBeVisible();
+    expect(screen.getByLabelText('Hex color')).toHaveValue('#ef4444');
   });
 
   it('keeps invalid hex editable and blocks submission until corrected', async () => {
     const user = userEvent.setup();
     const { onSave } = renderDialog();
-    await user.click(screen.getByRole('button', { name: 'Custom' }));
     await user.clear(screen.getByLabelText('Hex color'));
     await user.type(screen.getByLabelText('Hex color'), '#123xyz');
     expect(screen.getByLabelText('Hex color')).toHaveAttribute(
@@ -137,7 +137,6 @@ describe('VariantDialog', () => {
     expect(screen.getByRole('button', { name: 'Add variant' })).toBeDisabled();
     await user.keyboard('{Enter}');
     expect(onSave).not.toHaveBeenCalled();
-    await user.keyboard('{Escape}');
     await user.click(screen.getByRole('button', { name: 'Blue' }));
     expect(screen.getByRole('button', { name: 'Add variant' })).toBeEnabled();
   });

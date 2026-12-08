@@ -650,9 +650,8 @@ describe('FilamentFormPage', () => {
       const dialog = within(screen.getByRole('dialog'));
       await user.clear(dialog.getByLabelText('Name'));
       await user.type(dialog.getByLabelText('Name'), name);
-      await user.click(dialog.getByRole('button', { name: 'Custom' }));
       await user.clear(screen.getByLabelText('Hex color'));
-      await user.type(screen.getByLabelText('Hex color'), '#a1b2c3{Escape}');
+      await user.type(screen.getByLabelText('Hex color'), '#a1b2c3');
       await user.click(
         dialog.getByRole('button', { name: 'P1S · 0.4 mm profile' }),
       );
@@ -666,9 +665,8 @@ describe('FilamentFormPage', () => {
     const dialog = within(screen.getByRole('dialog'));
     await user.clear(dialog.getByLabelText('Name'));
     await user.type(dialog.getByLabelText('Name'), 'Mint');
-    await user.click(dialog.getByRole('button', { name: 'Custom' }));
     await user.clear(screen.getByLabelText('Hex color'));
-    await user.type(screen.getByLabelText('Hex color'), '#112233{Escape}');
+    await user.type(screen.getByLabelText('Hex color'), '#112233');
     await user.click(dialog.getByRole('button', { name: 'Update variant' }));
     expect(screen.getAllByText('1 profile override')).toHaveLength(2);
     await user.click(screen.getByRole('button', { name: 'Remove Mint' }));

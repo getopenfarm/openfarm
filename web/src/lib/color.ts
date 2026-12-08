@@ -1,5 +1,7 @@
-/** A single opaque sRGB swatch. Keep incomplete text editable until it is valid. */
+/** An opaque RGB swatch. Accept an optional FF alpha byte when pasting printer colors. */
 export function normalizeCustomColor(value: string): string | null {
   const hex = value.trim().replace(/^#/, '');
-  return /^[\da-f]{6}$/i.test(hex) ? `#${hex.toLowerCase()}` : null;
+  return /^[\da-f]{6}(?:ff)?$/i.test(hex)
+    ? `#${hex.slice(0, 6).toLowerCase()}`
+    : null;
 }

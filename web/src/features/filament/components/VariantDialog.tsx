@@ -99,7 +99,6 @@ export function VariantDialog({
   const currency = useCurrency();
   const [draft, setDraft] = useState<FilamentVariantDraft>(emptyVariant());
   const [colorValid, setColorValid] = useState(true);
-  const [colorEditorOpen, setColorEditorOpen] = useState(false);
   const [nameEdited, setNameEdited] = useState(false);
   // Row key -> profile id; a missing key inherits the row's default.
   const [overrides, setOverrides] = useState<Record<string, string>>({});
@@ -114,7 +113,6 @@ export function VariantDialog({
     );
     setDraft(variant ?? emptyVariant());
     setColorValid(true);
-    setColorEditorOpen(false);
     setNameEdited(Boolean(variant));
     setOverrides(
       Object.fromEntries(
@@ -224,17 +222,11 @@ export function VariantDialog({
         {...(isSaved ? { 'aria-describedby': undefined } : {})}
         header={header}
         footer={footer}
-        onEscapeKeyDown={(event) => {
-          if (colorEditorOpen) {
-            event.preventDefault();
-            setColorEditorOpen(false);
-          }
-        }}
       >
         <form id="variant-dialog-form" onSubmit={handleSubmit} noValidate>
           <FieldGroup className="gap-6">
             {!isSaved && (
-              <FieldGroup className="gap-4">
+              <FieldGroup className="grid gap-4 sm:grid-cols-2">
                 <Field data-invalid={nameDuplicate || undefined}>
                   <FieldLabel htmlFor="variant-color-name">Name</FieldLabel>
                   <Input
@@ -263,10 +255,7 @@ export function VariantDialog({
                 <ColorPicker
                   value={draft.colorHex}
                   presets={NAMED_COLOR_SWATCHES}
-                  open={colorEditorOpen}
-                  onOpenChange={setColorEditorOpen}
                   onValidityChange={setColorValid}
-                  description="The swatch approximates the filament appearance."
                   onChange={(colorHex, preset) =>
                     setDraft((prev) => ({
                       ...prev,
