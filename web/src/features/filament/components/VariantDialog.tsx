@@ -2,6 +2,7 @@ import { RotateCcwIcon } from 'lucide-react';
 import { type FormEvent, useEffect, useState } from 'react';
 import { PermissionButton as Button } from '@/components/PermissionButton';
 import { Swatch } from '@/components/swatch/Swatch';
+import { ColorPicker } from '@/components/ui/color-picker';
 import {
   Dialog,
   DialogDescription,
@@ -13,8 +14,6 @@ import {
   FieldError,
   FieldGroup,
   FieldLabel,
-  FieldLegend,
-  FieldSet,
 } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { MoneyInput } from '@/components/ui/money-input';
@@ -23,9 +22,7 @@ import { useCurrency } from '@/features/settings/generalSettings';
 import { UnitInput } from '@/features/spools/components/UnitInput';
 import type { FilamentProfileAssignmentInput } from '@/lib/api/generated/endpoints.schemas';
 import { formatCost, formatWeight } from '@/lib/formatUnits';
-import { cn } from '@/lib/utils';
 import { NAMED_COLOR_SWATCHES } from '../lib/colorSwatches';
-import { normalizeCustomColor } from '../lib/customColor';
 import {
   assignmentMatchesVariant,
   isDefaultAssignment,
@@ -101,7 +98,8 @@ export function VariantDialog({
 }: VariantDialogProps) {
   const currency = useCurrency();
   const [draft, setDraft] = useState<FilamentVariantDraft>(emptyVariant());
-  const [hexText, setHexText] = useState(draft.colorHex);
+  const [colorValid, setColorValid] = useState(true);
+  const [colorEditorOpen, setColorEditorOpen] = useState(false);
   const [nameEdited, setNameEdited] = useState(false);
   // Row key -> profile id; a missing key inherits the row's default.
   const [overrides, setOverrides] = useState<Record<string, string>>({});
@@ -115,7 +113,8 @@ export function VariantDialog({
       assignmentMatchesVariant(a, variant),
     );
     setDraft(variant ?? emptyVariant());
-    setHexText(variant?.colorHex ?? emptyVariant().colorHex);
+    setColorValid(true);
+    setColorEditorOpen(false);
     setNameEdited(Boolean(variant));
     setOverrides(
       Object.fromEntries(
@@ -125,8 +124,7 @@ export function VariantDialog({
   }, [open]);
 
   const isSaved = Boolean(draft.id);
-  const normalizedHex = normalizeCustomColor(hexText);
-  const colorInvalid = !isSaved && normalizedHex === null;
+  const colorInvalid = !isSaved && !colorValid;
   const nameDuplicate =
     !isSaved && existingNames.includes(draft.colorName.trim());
   const priceInvalid = draft.pricePerKg != null && draft.pricePerKg < 0;
@@ -163,7 +161,7 @@ export function VariantDialog({
     // outer form's onSubmit.
     event.preventDefault();
     event.stopPropagation();
-    const colorHex = isSaved ? draft.colorHex : normalizedHex;
+    const colorHex = draft.colorHex;
     if (!canSave || !colorHex) return;
     onSave({
       variant: {
@@ -226,6 +224,12 @@ export function VariantDialog({
         {...(isSaved ? { 'aria-describedby': undefined } : {})}
         header={header}
         footer={footer}
+        onEscapeKeyDown={(event) => {
+          if (colorEditorOpen) {
+            event.preventDefault();
+            setColorEditorOpen(false);
+          }
+        }}
       >
         <form id="variant-dialog-form" onSubmit={handleSubmit} noValidate>
           <FieldGroup className="gap-6">
@@ -256,101 +260,22 @@ export function VariantDialog({
                   )}
                 </Field>
 
-                <FieldSet>
-                  <FieldLegend variant="label">Color</FieldLegend>
-                  <div className="flex flex-wrap gap-2">
-                    {NAMED_COLOR_SWATCHES.map((option) => (
-                      <button
-                        key={option.hex}
-                        type="button"
-                        aria-label={option.name}
-                        aria-pressed={draft.colorHex === option.hex}
-                        onClick={() => {
-                          setHexText(option.hex);
-                          setDraft((prev) => ({
-                            ...prev,
-                            colorHex: option.hex,
-                            // Name follows the swatch until the user types a custom one.
-                            colorName: !nameEdited
-                              ? option.name
-                              : prev.colorName,
-                          }));
-                        }}
-                        className={cn(
-                          'flex rounded-[6px] p-0.5 ring-1 ring-transparent transition-all',
-                          draft.colorHex === option.hex &&
-                            'ring-2 ring-ring ring-offset-1 ring-offset-background',
-                        )}
-                      >
-                        <Swatch colorHex={option.hex} size="lg" />
-                      </button>
-                    ))}
-                  </div>
-                </FieldSet>
-                <div className="flex flex-wrap items-start gap-3">
-                  <Field className="w-auto">
-                    <FieldLabel htmlFor="variant-custom-color">
-                      Custom color
-                    </FieldLabel>
-                    <Input
-                      id="variant-custom-color"
-                      type="color"
-                      className="h-9 w-14 cursor-pointer p-1"
-                      value={draft.colorHex}
-                      aria-describedby="variant-color-description"
-                      onChange={(event) => {
-                        const hex = normalizeCustomColor(event.target.value);
-                        if (!hex) return;
-                        setHexText(hex);
-                        setDraft((prev) => ({ ...prev, colorHex: hex }));
-                      }}
-                    />
-                  </Field>
-                  <Field
-                    className="w-40"
-                    data-invalid={colorInvalid || undefined}
-                  >
-                    <FieldLabel htmlFor="variant-color-hex">
-                      Hex color
-                    </FieldLabel>
-                    <Input
-                      id="variant-color-hex"
-                      value={hexText}
-                      placeholder="#12ab34"
-                      spellCheck={false}
-                      autoCapitalize="off"
-                      autoComplete="off"
-                      aria-invalid={colorInvalid || undefined}
-                      aria-describedby={
-                        colorInvalid
-                          ? 'variant-color-error variant-color-description'
-                          : 'variant-color-description'
-                      }
-                      onChange={(event) => {
-                        const value = event.target.value;
-                        setHexText(value);
-                        const hex = normalizeCustomColor(value);
-                        if (hex)
-                          setDraft((prev) => ({ ...prev, colorHex: hex }));
-                      }}
-                      onBlur={() => {
-                        if (normalizedHex) setHexText(normalizedHex);
-                      }}
-                    />
-                    {colorInvalid && (
-                      <FieldError id="variant-color-error">
-                        Enter six hexadecimal digits, for example #12ab34.
-                      </FieldError>
-                    )}
-                  </Field>
-                </div>
-                <p
-                  id="variant-color-description"
-                  className="text-sm text-muted-foreground"
-                >
-                  Choose a color or paste its hex code. The swatch approximates
-                  the filament appearance.
-                </p>
+                <ColorPicker
+                  value={draft.colorHex}
+                  presets={NAMED_COLOR_SWATCHES}
+                  open={colorEditorOpen}
+                  onOpenChange={setColorEditorOpen}
+                  onValidityChange={setColorValid}
+                  description="The swatch approximates the filament appearance."
+                  onChange={(colorHex, preset) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      colorHex,
+                      colorName:
+                        preset && !nameEdited ? preset.name : prev.colorName,
+                    }))
+                  }
+                />
               </FieldGroup>
             )}
 
