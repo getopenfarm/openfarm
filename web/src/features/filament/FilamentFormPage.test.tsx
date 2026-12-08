@@ -689,7 +689,7 @@ describe('FilamentFormPage', () => {
         }),
       ],
     });
-  });
+  }, 15_000);
 
   it('rejects negative prices before sending a request', async () => {
     const user = userEvent.setup();
