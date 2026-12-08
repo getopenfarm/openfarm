@@ -12,6 +12,10 @@ Bambu telemetry accepts numeric and string diameters, including uniform nested n
 
 Each filament can have a default assignment for each hardware group. A colour can override that assignment; clearing an override restores inheritance. Assignment writes validate effective inherited material, declared nozzle compatibility, compatible printer names, selectable/current status, and that the profile resolves in the farm default slicer's own catalog (see Slicer resolution). Compatibility expressions that cannot be evaluated are rejected with an explanation.
 
+Variants have unique names within a filament and can share the same color swatch. New variants offer preset swatches, a native custom color picker, and hex entry. Hex values accept six hexadecimal digits with an optional `#`, trim surrounding whitespace, and save as lowercase `#RRGGBB`. Swatches approximate the material appearance; they do not represent finish or multiple colors. Saved variant names and colors remain fixed.
+
+Profile assignments address saved variants with `filamentVariantId`. New variants in the same create or edit request use `colorName`, which resolves after the variants are added. Responses and assignment issues include the variant ID, name, and hex. The form uses the ID or draft name for editing, removing, counting, and displaying overrides. `colorHex` remains a legacy selector only when neither ID nor name is supplied and exactly one variant matches. An ambiguous hex, foreign ID, or conflicting ID and name is rejected without replacing assignments. No database migration is needed: persisted assignments already reference variant IDs.
+
 The edit card retains assignments for hardware no longer in the fleet and displays invalid saved assignments. Machine-profile pickers are filtered server-side using the printer's registered model and confirmed telemetry nozzles (a preset at any of them). Invalid existing machine links remain visible so unrelated printer edits remain possible.
 
 ## Production

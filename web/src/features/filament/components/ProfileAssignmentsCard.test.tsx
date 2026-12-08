@@ -68,6 +68,34 @@ const parent: FilamentProfileAssignmentInput = {
 };
 
 describe('Profile assignments card', () => {
+  it('labels an invalid same-color override with the correct variant and preserves ID-only overrides when changing the default', async () => {
+    const user = userEvent.setup();
+    const changed = vi.fn();
+    const override = {
+      ...parent,
+      filamentVariantId: 'silk',
+      filamentProfileId: 'black',
+    };
+    render(
+      <ProfileAssignmentsCard
+        materialType="PLA"
+        variants={[
+          { id: 'basic', colorName: 'Jade', colorHex: '#a1b2c3' },
+          { id: 'silk', colorName: 'Silk Jade', colorHex: '#a1b2c3' },
+        ]}
+        assignments={[parent, override]}
+        issues={[{ assignment: override, message: 'Profile unavailable.' }]}
+        onChange={changed}
+      />,
+    );
+    expect(screen.getByText('Silk Jade: Profile unavailable.')).toBeVisible();
+    await user.selectOptions(
+      screen.getByLabelText('Default profile for P1S · 0.4 mm'),
+      '',
+    );
+    expect(changed).toHaveBeenLastCalledWith([override]);
+  });
+
   it('shows hardware groups and sets one default without touching other nozzles or color overrides', async () => {
     const user = userEvent.setup();
     const changed = vi.fn();

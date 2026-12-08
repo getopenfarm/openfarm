@@ -25,6 +25,12 @@ import type { FilamentProfileAssignmentInput } from '@/lib/api/generated/endpoin
 import { formatCost, formatWeight } from '@/lib/formatUnits';
 import { cn } from '@/lib/utils';
 import { NAMED_COLOR_SWATCHES } from '../lib/colorSwatches';
+import { normalizeCustomColor } from '../lib/customColor';
+import {
+  assignmentMatchesVariant,
+  isDefaultAssignment,
+  variantAssignmentTarget,
+} from '../lib/profileAssignmentTarget';
 import {
   type AssignmentRow,
   matchesRow,
@@ -44,7 +50,7 @@ export interface FilamentVariantDraft {
 
 export interface VariantDialogResult {
   variant: FilamentVariantDraft;
-  /** Profile overrides for this color, keyed to `variant.colorHex`. */
+  /** Profile overrides identify this variant by saved ID or draft name. */
   overrides: FilamentProfileAssignmentInput[];
 }
 
@@ -77,6 +83,7 @@ interface VariantDialogProps {
   materialType: string;
   /** Every assignment in the draft: defaults (no color) and all color overrides. */
   assignments: FilamentProfileAssignmentInput[];
+  existingNames?: string[];
   onSave: (result: VariantDialogResult) => void;
 }
 
@@ -89,10 +96,13 @@ export function VariantDialog({
   inheritedLowStockDays,
   materialType,
   assignments,
+  existingNames = [],
   onSave,
 }: VariantDialogProps) {
   const currency = useCurrency();
   const [draft, setDraft] = useState<FilamentVariantDraft>(emptyVariant());
+  const [hexText, setHexText] = useState(draft.colorHex);
+  const [nameEdited, setNameEdited] = useState(false);
   // Row key -> profile id; a missing key inherits the row's default.
   const [overrides, setOverrides] = useState<Record<string, string>>({});
   const { fleet, rows } = useAssignmentRows(assignments);
@@ -101,10 +111,12 @@ export function VariantDialog({
   // biome-ignore lint/correctness/useExhaustiveDependencies: seed on open only
   useEffect(() => {
     if (!open) return;
-    const existing = assignments.filter(
-      (a) => variant && a.colorHex === variant.colorHex,
+    const existing = assignments.filter((a) =>
+      assignmentMatchesVariant(a, variant),
     );
     setDraft(variant ?? emptyVariant());
+    setHexText(variant?.colorHex ?? emptyVariant().colorHex);
+    setNameEdited(Boolean(variant));
     setOverrides(
       Object.fromEntries(
         existing.map((a) => [rowKey(a), a.filamentProfileId ?? '']),
@@ -113,6 +125,10 @@ export function VariantDialog({
   }, [open]);
 
   const isSaved = Boolean(draft.id);
+  const normalizedHex = normalizeCustomColor(hexText);
+  const colorInvalid = !isSaved && normalizedHex === null;
+  const nameDuplicate =
+    !isSaved && existingNames.includes(draft.colorName.trim());
   const priceInvalid = draft.pricePerKg != null && draft.pricePerKg < 0;
   const lowStockInvalid =
     draft.lowStockGrams != null && draft.lowStockGrams < 0;
@@ -125,6 +141,8 @@ export function VariantDialog({
     );
   const canSave =
     draft.colorName.trim().length > 0 &&
+    !nameDuplicate &&
+    !colorInvalid &&
     !priceInvalid &&
     !lowStockInvalid &&
     !lowStockDaysInvalid;
@@ -145,9 +163,14 @@ export function VariantDialog({
     // outer form's onSubmit.
     event.preventDefault();
     event.stopPropagation();
-    if (!canSave) return;
+    const colorHex = isSaved ? draft.colorHex : normalizedHex;
+    if (!canSave || !colorHex) return;
     onSave({
-      variant: { ...draft, colorName: draft.colorName.trim() },
+      variant: {
+        ...draft,
+        colorName: draft.colorName.trim(),
+        colorHex,
+      },
       overrides: rows
         .filter((row) => overrides[rowKey(row)])
         .map((row) => ({
@@ -155,7 +178,11 @@ export function VariantDialog({
           modelCode: row.modelCode,
           nozzleDiameterMm: row.nozzleDiameterMm,
           filamentProfileId: overrides[rowKey(row)],
-          colorHex: draft.colorHex,
+          ...variantAssignmentTarget({
+            ...draft,
+            colorName: draft.colorName.trim(),
+            colorHex,
+          }),
         })),
     });
   }
@@ -204,19 +231,29 @@ export function VariantDialog({
           <FieldGroup className="gap-6">
             {!isSaved && (
               <FieldGroup className="gap-4">
-                <Field>
+                <Field data-invalid={nameDuplicate || undefined}>
                   <FieldLabel htmlFor="variant-color-name">Name</FieldLabel>
                   <Input
                     id="variant-color-name"
                     value={draft.colorName}
-                    onChange={(event) =>
+                    aria-invalid={nameDuplicate || undefined}
+                    aria-describedby={
+                      nameDuplicate ? 'variant-name-error' : undefined
+                    }
+                    onChange={(event) => {
+                      setNameEdited(true);
                       setDraft((prev) => ({
                         ...prev,
                         colorName: event.target.value,
-                      }))
-                    }
+                      }));
+                    }}
                     placeholder="e.g. Black"
                   />
+                  {nameDuplicate && (
+                    <FieldError id="variant-name-error">
+                      A variant with this name already exists.
+                    </FieldError>
+                  )}
                 </Field>
 
                 <FieldSet>
@@ -228,20 +265,17 @@ export function VariantDialog({
                         type="button"
                         aria-label={option.name}
                         aria-pressed={draft.colorHex === option.hex}
-                        onClick={() =>
+                        onClick={() => {
+                          setHexText(option.hex);
                           setDraft((prev) => ({
                             ...prev,
                             colorHex: option.hex,
                             // Name follows the swatch until the user types a custom one.
-                            colorName:
-                              !prev.colorName ||
-                              NAMED_COLOR_SWATCHES.some(
-                                (swatch) => swatch.name === prev.colorName,
-                              )
-                                ? option.name
-                                : prev.colorName,
-                          }))
-                        }
+                            colorName: !nameEdited
+                              ? option.name
+                              : prev.colorName,
+                          }));
+                        }}
                         className={cn(
                           'flex rounded-[6px] p-0.5 ring-1 ring-transparent transition-all',
                           draft.colorHex === option.hex &&
@@ -253,6 +287,70 @@ export function VariantDialog({
                     ))}
                   </div>
                 </FieldSet>
+                <div className="flex flex-wrap items-start gap-3">
+                  <Field className="w-auto">
+                    <FieldLabel htmlFor="variant-custom-color">
+                      Custom color
+                    </FieldLabel>
+                    <Input
+                      id="variant-custom-color"
+                      type="color"
+                      className="h-9 w-14 cursor-pointer p-1"
+                      value={draft.colorHex}
+                      aria-describedby="variant-color-description"
+                      onChange={(event) => {
+                        const hex = normalizeCustomColor(event.target.value);
+                        if (!hex) return;
+                        setHexText(hex);
+                        setDraft((prev) => ({ ...prev, colorHex: hex }));
+                      }}
+                    />
+                  </Field>
+                  <Field
+                    className="w-40"
+                    data-invalid={colorInvalid || undefined}
+                  >
+                    <FieldLabel htmlFor="variant-color-hex">
+                      Hex color
+                    </FieldLabel>
+                    <Input
+                      id="variant-color-hex"
+                      value={hexText}
+                      placeholder="#12ab34"
+                      spellCheck={false}
+                      autoCapitalize="off"
+                      autoComplete="off"
+                      aria-invalid={colorInvalid || undefined}
+                      aria-describedby={
+                        colorInvalid
+                          ? 'variant-color-error variant-color-description'
+                          : 'variant-color-description'
+                      }
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        setHexText(value);
+                        const hex = normalizeCustomColor(value);
+                        if (hex)
+                          setDraft((prev) => ({ ...prev, colorHex: hex }));
+                      }}
+                      onBlur={() => {
+                        if (normalizedHex) setHexText(normalizedHex);
+                      }}
+                    />
+                    {colorInvalid && (
+                      <FieldError id="variant-color-error">
+                        Enter six hexadecimal digits, for example #12ab34.
+                      </FieldError>
+                    )}
+                  </Field>
+                </div>
+                <p
+                  id="variant-color-description"
+                  className="text-sm text-muted-foreground"
+                >
+                  Choose a color or paste its hex code. The swatch approximates
+                  the filament appearance.
+                </p>
               </FieldGroup>
             )}
 
@@ -375,7 +473,7 @@ export function VariantDialog({
                 const label = rowLabel(row);
                 const id = `variant-profile-${rowKey(row)}`;
                 const hasDefault = assignments.some(
-                  (a) => matchesRow(a, row) && !a.colorHex,
+                  (a) => matchesRow(a, row) && isDefaultAssignment(a),
                 );
                 const value = overrides[rowKey(row)];
                 return (

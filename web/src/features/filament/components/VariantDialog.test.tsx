@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { FilamentProfileAssignmentInput } from '@/lib/api/generated/endpoints.schemas';
@@ -89,7 +89,92 @@ function renderDialog(
 }
 
 describe('VariantDialog', () => {
-  it('saves a price and a profile override keyed to the color', async () => {
+  it('syncs custom picker and hex input, preserves the name, and normalizes the saved color', async () => {
+    const user = userEvent.setup();
+    const { onSave } = renderDialog();
+    await user.clear(screen.getByLabelText('Name'));
+    await user.type(screen.getByLabelText('Name'), 'Jade White');
+    fireEvent.change(screen.getByLabelText('Custom color'), {
+      target: { value: '#aabbcc' },
+    });
+    expect(screen.getByLabelText('Hex color')).toHaveValue('#aabbcc');
+    screen.getByLabelText('Custom color').focus();
+    await user.tab();
+    expect(screen.getByLabelText('Hex color')).toHaveFocus();
+    await user.clear(screen.getByLabelText('Hex color'));
+    await user.type(screen.getByLabelText('Hex color'), ' A1B2C3 ');
+    expect(screen.getByLabelText('Custom color')).toHaveValue('#a1b2c3');
+    await user.selectOptions(
+      screen.getByLabelText('P1S · 0.4 mm profile'),
+      'silk',
+    );
+    await user.click(screen.getByRole('button', { name: 'Add variant' }));
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        variant: expect.objectContaining({
+          colorName: 'Jade White',
+          colorHex: '#a1b2c3',
+        }),
+        overrides: [
+          expect.objectContaining({
+            colorName: 'Jade White',
+            colorHex: '#a1b2c3',
+          }),
+        ],
+      }),
+    );
+    await user.click(screen.getByRole('button', { name: 'Red' }));
+    expect(screen.getByLabelText('Name')).toHaveValue('Jade White');
+    expect(screen.getByLabelText('Hex color')).toHaveValue('#ef4444');
+  });
+
+  it('keeps invalid hex editable and blocks submission until corrected', async () => {
+    const user = userEvent.setup();
+    const { onSave } = renderDialog();
+    await user.clear(screen.getByLabelText('Hex color'));
+    await user.type(screen.getByLabelText('Hex color'), '#123xyz');
+    expect(screen.getByLabelText('Hex color')).toHaveAttribute(
+      'aria-invalid',
+      'true',
+    );
+    expect(screen.getByRole('button', { name: 'Add variant' })).toBeDisabled();
+    fireEvent.submit(
+      screen.getByLabelText('Hex color').closest('form') as HTMLFormElement,
+    );
+    expect(onSave).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Blue' }));
+    expect(screen.getByRole('button', { name: 'Add variant' })).toBeEnabled();
+  });
+
+  it('prevents duplicate variant names while allowing a shared color', async () => {
+    const user = userEvent.setup();
+    renderDialog({ existingNames: ['Black'] });
+    expect(screen.getByRole('button', { name: 'Add variant' })).toBeDisabled();
+    expect(
+      screen.getByText('A variant with this name already exists.'),
+    ).toBeVisible();
+    await user.clear(screen.getByLabelText('Name'));
+    await user.type(screen.getByLabelText('Name'), 'Silk Black');
+    expect(screen.getByRole('button', { name: 'Add variant' })).toBeEnabled();
+  });
+
+  it('loads only the saved variant override when another variant has the same color', () => {
+    renderDialog({
+      variant: SAVED_BLACK,
+      assignments: [
+        P1S_DEFAULT,
+        {
+          ...P1S_DEFAULT,
+          filamentProfileId: 'silk',
+          colorHex: SAVED_BLACK.colorHex,
+          filamentVariantId: 'var-2',
+        },
+      ],
+    });
+    expect(screen.getByLabelText('P1S · 0.4 mm profile')).toHaveValue('');
+  });
+
+  it('saves a price and a profile override keyed to the variant ID', async () => {
     const user = userEvent.setup();
     const { onSave } = renderDialog({ variant: SAVED_BLACK });
 
@@ -123,6 +208,7 @@ describe('VariantDialog', () => {
           nozzleDiameterMm: 0.6,
           filamentProfileId: 'silk',
           colorHex: '#18181b',
+          filamentVariantId: 'var-1',
         },
       ],
     });

@@ -62,7 +62,9 @@ public sealed class CreateFilamentRequestValidator : AbstractValidator<CreateFil
         RuleForEach(x => x.Variants).ChildRules(variant =>
         {
             variant.RuleFor(v => v.ColorName).NotEmpty();
-            variant.RuleFor(v => v.ColorHex).NotEmpty();
+            variant.RuleFor(v => v.ColorHex).NotEmpty().Must(value => value is not null &&
+                System.Text.RegularExpressions.Regex.IsMatch(value.Trim(), FilamentVariant.ColorHexPattern))
+                .WithMessage("Color hex must contain six hexadecimal digits, for example #12ab34.");
             variant.RuleFor(v => v.PricePerKg).GreaterThanOrEqualTo(0);
             variant.RuleFor(v => v.LowStockGrams).GreaterThanOrEqualTo(0);
             variant.RuleFor(v => v.LowStockDays).InclusiveBetween(0, Filament.MaxLowStockDays).When(v => v.LowStockDays is not null);

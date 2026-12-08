@@ -120,6 +120,8 @@ public sealed class Filament
     public FilamentVariant AddVariant(string colorName, string colorHex)
     {
         var variant = FilamentVariant.Create(Id, colorName, colorHex);
+        if (_variants.Any(v => string.Equals(v.ColorName, variant.ColorName, StringComparison.Ordinal)))
+            throw new DuplicateFilamentVariantColorException(Id, variant.ColorName);
         _variants.Add(variant);
         return variant;
     }

@@ -15,6 +15,11 @@ import type {
   FilamentVariantResponse,
 } from '@/lib/api/generated/endpoints.schemas';
 import {
+  assignmentMatchesVariant,
+  assignmentTargetKey,
+  isDefaultAssignment,
+} from '../lib/profileAssignmentTarget';
+import {
   type AssignmentRow,
   matchesRow,
   rowLabel,
@@ -24,7 +29,7 @@ import {
 interface Props {
   materialType: string;
   /** Names the color in issue messages for color overrides. */
-  variants: Pick<FilamentVariantResponse, 'colorName' | 'colorHex'>[];
+  variants: Pick<FilamentVariantResponse, 'id' | 'colorName' | 'colorHex'>[];
   assignments: FilamentProfileAssignmentInput[];
   issues?: FilamentProfileAssignmentIssue[];
   onChange: (value: FilamentProfileAssignmentInput[]) => void;
@@ -41,7 +46,7 @@ export function ProfileAssignmentsCard({
   const { fleetQuery, fleet, rows } = useAssignmentRows(assignments);
   function setDefault(row: AssignmentRow, profileId: string | null) {
     const retained = assignments.filter(
-      (a) => !(matchesRow(a, row) && !a.colorHex),
+      (a) => !(matchesRow(a, row) && isDefaultAssignment(a)),
     );
     onChange(
       profileId
@@ -63,7 +68,7 @@ export function ProfileAssignmentsCard({
       <CardHeader>
         <CardTitle>Profile assignments</CardTitle>
         <CardDescription>
-          Required for production. Per-color profile: edit the variant.
+          Required for production. Per-variant profile: edit the variant.
         </CardDescription>
       </CardHeader>
       <CardContent className="grid grid-cols-1 items-start gap-5 md:grid-cols-2">
@@ -93,7 +98,7 @@ export function ProfileAssignmentsCard({
         )}
         {rows.map((row) => {
           const base = assignments.find(
-            (a) => matchesRow(a, row) && !a.colorHex,
+            (a) => matchesRow(a, row) && isDefaultAssignment(a),
           );
           const rowIssues = issues
             .filter((issue) =>
@@ -103,7 +108,9 @@ export function ProfileAssignmentsCard({
                   a.brand === issue.assignment?.brand &&
                   a.modelCode === issue.assignment?.modelCode &&
                   a.nozzleDiameterMm === issue.assignment?.nozzleDiameterMm &&
-                  (a.colorHex ?? null) === (issue.assignment?.colorHex ?? null),
+                  issue.assignment &&
+                  assignmentTargetKey(a) ===
+                    assignmentTargetKey(issue.assignment),
               ),
             )
             .filter(
@@ -132,11 +139,11 @@ export function ProfileAssignmentsCard({
               </div>
               {rowIssues.map((issue) => (
                 <p
-                  key={`${issue.assignment?.filamentProfileId}-${issue.assignment?.colorHex}`}
+                  key={`${issue.assignment?.filamentProfileId}-${issue.assignment && assignmentTargetKey(issue.assignment)}`}
                   className="text-sm text-destructive"
                 >
-                  {issue.assignment?.colorHex
-                    ? `${variants.find((v) => v.colorHex === issue.assignment?.colorHex)?.colorName ?? 'Color'}: `
+                  {issue.assignment && !isDefaultAssignment(issue.assignment)
+                    ? `${variants.find((v) => assignmentMatchesVariant(issue.assignment, v))?.colorName ?? 'Variant'}: `
                     : 'Default: '}
                   {issue.message}
                 </p>

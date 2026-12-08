@@ -632,7 +632,61 @@ describe('FilamentFormPage', () => {
           nozzleDiameterMm: 0.4,
           filamentProfileId: 'fp-1',
           colorHex: '#18181b',
+          filamentVariantId: 'var-1',
         },
+      ],
+    });
+  });
+
+  it('keeps same-color draft profiles separate through renaming and removing one variant', async () => {
+    const user = userEvent.setup();
+    const writes: Record<string, unknown>[] = [];
+    renderEditPage('f-1', (_url, init) => {
+      if (init?.method === 'PUT') writes.push(JSON.parse(init.body as string));
+    });
+    await screen.findByRole('button', { name: 'Edit Galaxy Black' });
+    for (const name of ['Jade', 'Silk Jade']) {
+      await user.click(screen.getByRole('button', { name: /Add variant/ }));
+      const dialog = within(screen.getByRole('dialog'));
+      await user.clear(dialog.getByLabelText('Name'));
+      await user.type(dialog.getByLabelText('Name'), name);
+      await user.clear(dialog.getByLabelText('Hex color'));
+      await user.type(dialog.getByLabelText('Hex color'), '#a1b2c3');
+      await user.click(
+        dialog.getByRole('button', { name: 'P1S · 0.4 mm profile' }),
+      );
+      await user.click(
+        await screen.findByRole('option', { name: /Generic PETG/ }),
+      );
+      await user.click(dialog.getByRole('button', { name: 'Add variant' }));
+    }
+    expect(screen.getAllByText('1 profile override')).toHaveLength(2);
+    await user.click(screen.getByRole('button', { name: 'Edit Jade' }));
+    const dialog = within(screen.getByRole('dialog'));
+    await user.clear(dialog.getByLabelText('Name'));
+    await user.type(dialog.getByLabelText('Name'), 'Mint');
+    await user.clear(dialog.getByLabelText('Hex color'));
+    await user.type(dialog.getByLabelText('Hex color'), '#112233');
+    await user.click(dialog.getByRole('button', { name: 'Update variant' }));
+    expect(screen.getAllByText('1 profile override')).toHaveLength(2);
+    await user.click(screen.getByRole('button', { name: 'Remove Mint' }));
+    expect(screen.getAllByText('1 profile override')).toHaveLength(1);
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0]).toMatchObject({
+      newVariants: [
+        expect.objectContaining({
+          colorName: 'Silk Jade',
+          colorHex: '#a1b2c3',
+        }),
+      ],
+      profileAssignments: [
+        SAVED_ASSIGNMENT,
+        expect.objectContaining({
+          colorName: 'Silk Jade',
+          colorHex: '#a1b2c3',
+          filamentProfileId: 'fp-1',
+        }),
       ],
     });
   });

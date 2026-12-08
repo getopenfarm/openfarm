@@ -45,8 +45,7 @@ public sealed class FilamentProfileAssignmentService(IFilamentProfileRepository 
             }
             catch (SlicingProfileUnconfiguredException ex)
             {
-                issues.Add(new(new(assignment.Brand, assignment.ModelCode, assignment.NozzleDiameterMm, assignment.FilamentProfileId,
-                    filament.Variants.FirstOrDefault(v => v.Id == assignment.FilamentVariantId)?.ColorHex), ex.Message));
+                issues.Add(new(FilamentProfileAssignmentInput.FromDomain(filament, assignment), ex.Message));
             }
         }
         return issues;
@@ -66,16 +65,32 @@ public sealed class FilamentProfileAssignmentService(IFilamentProfileRepository 
             var profile = await profiles.GetByIdAsync(input.FilamentProfileId, ct)
                 ?? throw new FilamentProfileNotFoundException(input.FilamentProfileId);
             await compatibility.ValidateFilamentAsync(await UsableAsync(profile, pin, ct), filament.MaterialType, brand, model.ModelCode, input.NozzleDiameterMm, ct, scope: scope);
-            Guid? variantId = null;
-            if (input.ColorHex is not null)
-                variantId = filament.Variants.FirstOrDefault(v => string.Equals(v.ColorHex, input.ColorHex, StringComparison.OrdinalIgnoreCase))?.Id
-                    ?? throw new SlicingProfileUnconfiguredException("A colour override must refer to a colour of this filament.");
+            var variantId = ResolveVariantId(filament, input);
             rows.Add(FilamentProfileAssignment.Create(filament.Id, brand, model.ModelCode,
                 input.NozzleDiameterMm, profile.Id, variantId));
         }
         if (rows.Select(a => (a.Brand, a.ModelCode, a.NozzleDiameterMm, a.FilamentVariantId)).Distinct().Count() != rows.Count)
             throw new SlicingProfileUnconfiguredException("Duplicate profile assignment for the same model, nozzle and colour.");
         filament.ReplaceProfileAssignments(rows);
+    }
+
+    private static Guid? ResolveVariantId(Filament filament, FilamentProfileAssignmentInput input)
+    {
+        if (input.FilamentVariantId is null && input.ColorName is null && input.ColorHex is null) return null;
+
+        // Names identify new variants in a create/edit request, before the server generates their IDs.
+        // Hex is retained for older clients, but must never choose arbitrarily between same-color variants.
+        var candidates = filament.Variants.Where(v => input.FilamentVariantId is { } id
+            ? v.Id == id
+            : input.ColorName is { } name
+                ? string.Equals(v.ColorName, name.Trim(), StringComparison.Ordinal)
+                : string.Equals(v.ColorHex.TrimStart('#'), input.ColorHex?.Trim().TrimStart('#'), StringComparison.OrdinalIgnoreCase)).ToList();
+        if (candidates.Count != 1)
+            throw new SlicingProfileUnconfiguredException("A variant override must identify exactly one variant of this filament. Use its ID or name when colors are shared.");
+        var variant = candidates[0];
+        if (input.ColorName is { } colorName && !string.Equals(variant.ColorName, colorName.Trim(), StringComparison.Ordinal))
+            throw new SlicingProfileUnconfiguredException("The variant ID and name must refer to the same variant.");
+        return variant.Id;
     }
 
     private async Task<SlicerRef?> DefaultSlicerAsync(CancellationToken ct) =>

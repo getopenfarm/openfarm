@@ -2,6 +2,7 @@ namespace OpenFarm.Domain.FilamentTracking;
 
 public sealed class FilamentVariant
 {
+    public const string ColorHexPattern = "^#?[0-9a-fA-F]{6}$";
     private FilamentVariant(Guid id, Guid filamentId, string colorName, string colorHex, DateTimeOffset createdAtUtc)
     {
         Id = id;
@@ -55,11 +56,12 @@ public sealed class FilamentVariant
             throw new ArgumentException("Color name is required.", nameof(colorName));
         }
 
-        if (string.IsNullOrWhiteSpace(colorHex))
+        if (colorHex is null || !System.Text.RegularExpressions.Regex.IsMatch(colorHex.Trim(), ColorHexPattern))
         {
-            throw new ArgumentException("Color hex is required.", nameof(colorHex));
+            throw new ArgumentException("Color hex must contain six hexadecimal digits, for example #12ab34.", nameof(colorHex));
         }
 
-        return new FilamentVariant(Guid.NewGuid(), filamentId, colorName, colorHex, DateTimeOffset.UtcNow);
+        return new FilamentVariant(Guid.NewGuid(), filamentId, colorName.Trim(),
+            "#" + colorHex.Trim().TrimStart('#').ToLowerInvariant(), DateTimeOffset.UtcNow);
     }
 }

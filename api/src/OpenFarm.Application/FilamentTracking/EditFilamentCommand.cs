@@ -23,8 +23,7 @@ public sealed record FilamentVariantPriceInput(Guid VariantId, decimal? PricePer
 /// <summary>
 /// PUT /api/v1/filaments/{id} — updates vendor/material/type, adds colour variants and replaces profile
 /// assignments in one save.
-/// Assignments resolve their colour by hex against the filament's variants including the ones added
-/// here, exactly as <see cref="CreateFilamentCommandHandler"/> does.
+/// Assignments identify saved variants by ID and new variants by name, including the ones added here.
 /// </summary>
 public sealed class EditFilamentCommandHandler(IFilamentRepository filaments, IVendorRepository vendors,
     FilamentProfileAssignmentService assignments, IPrinterRepository printers, IProductionDispatcher dispatcher)
@@ -63,13 +62,6 @@ public sealed class EditFilamentCommandHandler(IFilamentRepository filaments, IV
 
         foreach (var variant in command.NewVariants)
         {
-            // Backed by the unique (FilamentId, ColorName) index — checked here so the 409 is a typed Domain
-            // exception rather than a raw DB constraint failure; also catches duplicates within this request.
-            if (filament.Variants.Any(v => string.Equals(v.ColorName, variant.ColorName, StringComparison.Ordinal)))
-            {
-                throw new DuplicateFilamentVariantColorException(command.FilamentId, variant.ColorName);
-            }
-
             var added = filament.AddVariant(variant.ColorName, variant.ColorHex);
             added.SetPricePerKg(variant.PricePerKg);
             added.SetLowStockGrams(variant.LowStockGrams);

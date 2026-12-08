@@ -64,6 +64,7 @@ import type { VariantDialogResult } from './components/VariantDialog';
 import { VariantsCard } from './components/VariantsCard';
 import { VendorCombobox } from './components/VendorCombobox';
 import { inferMaterialType, MATERIAL_TYPES } from './lib/materialType';
+import { assignmentMatchesVariant } from './lib/profileAssignmentTarget';
 
 const priceSchema = z
   .number()
@@ -101,6 +102,8 @@ const schema = z.object({
       nozzleDiameterMm: z.number().positive(),
       filamentProfileId: z.string(),
       colorHex: z.string().nullable().optional(),
+      filamentVariantId: z.string().nullable().optional(),
+      colorName: z.string().nullable().optional(),
     }),
   ),
   variants: z
@@ -128,6 +131,8 @@ function toAssignmentValues(
     nozzleDiameterMm: a.nozzleDiameterMm ?? 0,
     filamentProfileId: a.filamentProfileId ?? '',
     colorHex: a.colorHex,
+    filamentVariantId: a.filamentVariantId,
+    colorName: a.colorName,
   }));
 }
 
@@ -395,21 +400,20 @@ function MaterialFields({
   );
 }
 
-/** Writes a variant from the variant dialog into the draft, along with its color's profile
- * overrides. Overrides are keyed by color, so they follow a staged variant's color change. */
+/** Replace only this variant's overrides, even when another variant has the same color. */
 function applyVariant(
   form: UseFormReturn<FormValues>,
   index: number | null,
   { variant, overrides }: VariantDialogResult,
 ) {
   const variants = form.getValues('variants');
-  const previousColor = index == null ? null : variants[index]?.colorHex;
+  const previousVariant = index == null ? undefined : variants[index];
   form.setValue(
     'profileAssignments',
     [
       ...form
         .getValues('profileAssignments')
-        .filter((a) => !a.colorHex || a.colorHex !== previousColor),
+        .filter((a) => !assignmentMatchesVariant(a, previousVariant)),
       ...toAssignmentValues(overrides),
     ],
     { shouldDirty: true },
@@ -548,12 +552,15 @@ function AddFilamentForm() {
                         applyVariant(form, index, result)
                       }
                       onRemove={(index) => {
-                        const removedColor = variants[index]?.colorHex;
+                        const removedVariant = variants[index];
                         form.setValue(
                           'profileAssignments',
                           form
                             .getValues('profileAssignments')
-                            .filter((a) => a.colorHex !== removedColor),
+                            .filter(
+                              (a) =>
+                                !assignmentMatchesVariant(a, removedVariant),
+                            ),
                           { shouldDirty: true },
                         );
                         form.setValue(
@@ -820,12 +827,14 @@ function EditFilamentForm({
               issues={issues}
               onSave={(index, result) => applyVariant(form, index, result)}
               onRemove={(index) => {
-                const removedColor = variants[index]?.colorHex;
+                const removedVariant = variants[index];
                 form.setValue(
                   'profileAssignments',
                   form
                     .getValues('profileAssignments')
-                    .filter((a) => a.colorHex !== removedColor),
+                    .filter(
+                      (a) => !assignmentMatchesVariant(a, removedVariant),
+                    ),
                   { shouldDirty: true },
                 );
                 form.setValue(

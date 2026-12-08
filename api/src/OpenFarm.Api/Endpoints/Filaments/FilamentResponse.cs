@@ -76,7 +76,7 @@ public sealed class FilamentResponse
         VendorName = vendorName,
         Material = filament.Material,
         MaterialType = filament.MaterialType,
-        ProfileAssignments = filament.ProfileAssignments.Select(a => new FilamentProfileAssignmentInput(a.Brand, a.ModelCode, a.NozzleDiameterMm, a.FilamentProfileId, filament.Variants.FirstOrDefault(v => v.Id == a.FilamentVariantId)?.ColorHex)).ToList(),
+        ProfileAssignments = filament.ProfileAssignments.Select(a => FilamentProfileAssignmentInput.FromDomain(filament, a)).ToList(),
         Variants = filament.Variants.Select(FilamentVariantResponse.FromDomain).ToList(),
     };
 

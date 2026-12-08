@@ -13,6 +13,49 @@ namespace OpenFarm.Application.Tests.Profiles;
 // resolve to that slicer's own catalog, or it is not an assignment the farm can use.
 public class FilamentProfileAssignmentServiceTests
 {
+    [Fact]
+    public async Task Replace_SameColorVariantsKeepSeparateProfilesAndDefaults()
+    {
+        var (catalog, profiles) = Catalog(Orca242);
+        var other = catalog.Filament(TwoEngineCatalog.BambuVendor, "Bambu PLA Silk @BBL X1C", "GFSA01", [MachineName], Orca242);
+        var filament = NewFilament();
+        var basic = filament.AddVariant("Jade", "#a1b2c3");
+        var silk = filament.AddVariant("Silk Jade", "#a1b2c3");
+        var service = ServiceOver(catalog, Orca242);
+        await service.ReplaceAsync(filament, [Assign(profiles[Orca242].Id),
+            Assign(profiles[Orca242].Id) with { FilamentVariantId = basic.Id },
+            Assign(other[Orca242].Id) with { ColorName = silk.ColorName }], default);
+
+        filament.ResolveProfileId("Bambu", "P1S", 0.4m, basic.Id).Should().Be(profiles[Orca242].Id);
+        filament.ResolveProfileId("Bambu", "P1S", 0.4m, silk.Id).Should().Be(other[Orca242].Id);
+        var responses = filament.ProfileAssignments.Select(a => FilamentProfileAssignmentInput.FromDomain(filament, a)).ToList();
+        await service.ReplaceAsync(filament, responses.Where(a => a.FilamentVariantId != silk.Id).ToList(), default);
+        filament.ProfileAssignments.Should().HaveCount(2);
+        filament.ResolveProfileId("Bambu", "P1S", 0.4m, silk.Id).Should().Be(profiles[Orca242].Id);
+        filament.ProfileAssignments.Should().Contain(a => a.FilamentVariantId == basic.Id);
+    }
+
+    [Fact]
+    public async Task Replace_RefusesAmbiguousLegacyHexAndForeignVariantWithoutChangingAssignments()
+    {
+        var (catalog, profiles) = Catalog(Orca242);
+        var filament = NewFilament();
+        filament.AddVariant("Jade", "#a1b2c3");
+        var service = ServiceOver(catalog, Orca242);
+        // Old clients remain supported when the hex identifies exactly one variant.
+        await service.ReplaceAsync(filament, [Assign(profiles[Orca242].Id) with { ColorHex = "A1B2C3" }], default);
+        var original = filament.ProfileAssignments.Single();
+        filament.AddVariant("Silk Jade", "#a1b2c3");
+        var ambiguous = () => service.ReplaceAsync(filament, [Assign(profiles[Orca242].Id) with { ColorHex = "#a1b2c3" }], default);
+        await ambiguous.Should().ThrowAsync<SlicingProfileUnconfiguredException>();
+        var foreign = () => service.ReplaceAsync(filament, [Assign(profiles[Orca242].Id) with { FilamentVariantId = Guid.NewGuid(), ColorName = "Jade" }], default);
+        await foreign.Should().ThrowAsync<SlicingProfileUnconfiguredException>();
+        var conflicting = () => service.ReplaceAsync(filament, [Assign(profiles[Orca242].Id) with
+            { FilamentVariantId = filament.Variants[0].Id, ColorName = "Silk Jade" }], default);
+        await conflicting.Should().ThrowAsync<SlicingProfileUnconfiguredException>();
+        filament.ProfileAssignments.Should().ContainSingle().Which.Should().BeSameAs(original);
+    }
+
     private static FilamentProfileAssignmentService ServiceOver(TwoEngineCatalog catalog, SlicerRef farmDefault) =>
         new(catalog.Filaments, new FakePrinterRepository(), new ProfileCompatibility(catalog.Machines, catalog.Filaments),
             new FakeSlicingDefaultsQuery(farmDefault.Engine, farmDefault.Version), catalog.Resolver);
