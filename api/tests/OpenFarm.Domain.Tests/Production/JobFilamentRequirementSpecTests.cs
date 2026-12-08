@@ -5,6 +5,17 @@ namespace OpenFarm.Domain.Tests.Production;
 
 public class JobFilamentRequirementSpecTests
 {
+    [Theory]
+    [InlineData("FFFFFF", "#ffffff")]
+    [InlineData("#12AB34", "12ab34")]
+    [InlineData("FFFFFFff", "#ffffff")]
+    public void FileColour_MatchesCatalogColorsWithEitherHexRepresentation(string detected, string catalog)
+    {
+        new JobFilamentRequirementSpec("PLA", detected).Accepts(Guid.NewGuid(), Guid.NewGuid(), "PLA", catalog).Should().BeTrue();
+        ProductionDispatchMatcher.CanServe([0.4m], [("PLA", catalog, 0.4m)], 0.4m, [("PLA", detected)]).Should().BeTrue();
+        new JobFilamentRequirementSpec("PLA", detected).Accepts(Guid.NewGuid(), Guid.NewGuid(), "PLA", "#000000").Should().BeFalse();
+    }
+
     private static readonly Guid Filament = Guid.NewGuid();
     private static readonly Guid White = Guid.NewGuid();
     private static readonly Guid Black = Guid.NewGuid();

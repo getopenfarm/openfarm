@@ -38,7 +38,9 @@ public class FilamentProfileAssignmentTests(ProductionTestFactory factory) : Pro
             .Content.ReadFromJsonAsync<VendorResponse>())!;
         var created = await client.PostAsJsonAsync("/api/v1/filaments", new CreateFilamentRequest
         {
-            VendorId = vendor.Id, Material = "PLA Basic", MaterialType = "PLA",
+            VendorId = vendor.Id,
+            Material = "PLA Basic",
+            MaterialType = "PLA",
             Variants = [new() { ColorName = "Jade", ColorHex = " A1B2C3 " }, new() { ColorName = "Silk Jade", ColorHex = "#a1b2c3" }],
             ProfileAssignments = [new("Bambu", "P1S", 0.4m, firstProfileId, ColorName: "Jade"),
                 new("Bambu", "P1S", 0.4m, secondProfileId, ColorName: "Silk Jade")],
@@ -55,7 +57,9 @@ public class FilamentProfileAssignmentTests(ProductionTestFactory factory) : Pro
         // A new same-color variant and existing ID references can be saved together.
         var saved = await client.PutAsJsonAsync($"/api/v1/filaments/{filament.Id}", new EditFilamentRequest
         {
-            VendorId = vendor.Id, Material = filament.Material, MaterialType = filament.MaterialType,
+            VendorId = vendor.Id,
+            Material = filament.Material,
+            MaterialType = filament.MaterialType,
             NewVariants = [new() { ColorName = "Matte Jade", ColorHex = "#A1B2C3" }],
             ProfileAssignments = [new("Bambu", "P1S", 0.4m, secondProfileId, FilamentVariantId: jade.Id),
                 new("Bambu", "P1S", 0.4m, secondProfileId, FilamentVariantId: silk.Id),
@@ -76,13 +80,17 @@ public class FilamentProfileAssignmentTests(ProductionTestFactory factory) : Pro
         }
         var invalidCreate = await client.PostAsJsonAsync("/api/v1/filaments", new CreateFilamentRequest
         {
-            VendorId = vendor.Id, Material = "Invalid custom color", MaterialType = "PLA",
+            VendorId = vendor.Id,
+            Material = "Invalid custom color",
+            MaterialType = "PLA",
             Variants = [new() { ColorName = "Invalid", ColorHex = "#gggggg" }],
         });
         invalidCreate.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         var invalidEdit = await client.PutAsJsonAsync($"/api/v1/filaments/{filament.Id}", new EditFilamentRequest
         {
-            VendorId = vendor.Id, Material = filament.Material, MaterialType = filament.MaterialType,
+            VendorId = vendor.Id,
+            Material = filament.Material,
+            MaterialType = filament.MaterialType,
             NewVariants = [new() { ColorName = "Invalid", ColorHex = "#12345678" }],
             ProfileAssignments = listed.ProfileAssignments,
         });
@@ -90,7 +98,9 @@ public class FilamentProfileAssignmentTests(ProductionTestFactory factory) : Pro
         // An old client's ambiguous hex must be rejected without replacing the saved assignments.
         var rejected = await client.PutAsJsonAsync($"/api/v1/filaments/{filament.Id}", new EditFilamentRequest
         {
-            VendorId = vendor.Id, Material = filament.Material, MaterialType = filament.MaterialType,
+            VendorId = vendor.Id,
+            Material = filament.Material,
+            MaterialType = filament.MaterialType,
             ProfileAssignments = [new("Bambu", "P1S", 0.4m, firstProfileId, "#a1b2c3")],
         });
         rejected.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);

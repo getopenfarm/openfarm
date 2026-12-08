@@ -150,7 +150,7 @@ public class ReloaderConfigurationTests(CustomWebApplicationFactory factory) : I
             var service = scope.ServiceProvider.GetRequiredService<ProductionDispatchQueryService>();
             var materials = await service.ResolveLoadedMaterialsAsync(await db.Printers.SingleAsync(p => p.Id == printerId), CancellationToken.None);
             materials.Should().HaveCount(1);
-            materials[0].ColorHex.Should().Be("#EEEEEE");
+            materials[0].ColorHex.Should().Be("#eeeeee");
         }
     }
 
