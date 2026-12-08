@@ -49,7 +49,7 @@ export function JobSendDetail({ jobId }: { jobId: string }) {
     return (
       <Progress
         value={progress.percent ?? 0}
-        className="w-32"
+        className="w-32 max-w-full"
         aria-label="Upload progress"
       />
     );

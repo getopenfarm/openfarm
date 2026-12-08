@@ -2,7 +2,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useFieldArray, useForm } from 'react-hook-form';
-import { Link, useNavigate, useParams } from 'react-router';
+import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { toast } from 'sonner';
 import { z } from 'zod';
 import { BackLink } from '@/components/back-link/BackLink';
@@ -420,6 +420,12 @@ function ExternalPrintSummary({
 export function PrintJobDetailPage() {
   const { id = '' } = useParams();
   const navigate = useNavigate();
+  const { state } = useLocation();
+  const queueSearch = state?.queueSearch;
+  const queuePath =
+    typeof queueSearch === 'string' && queueSearch.startsWith('?')
+      ? `/jobs${queueSearch}`
+      : '/jobs';
   useProductionHub();
   const queryClient = useQueryClient();
   const query = useOpenFarmApiEndpointsPrintJobsGetPrintJobEndpoint(id);
@@ -449,7 +455,7 @@ export function PrintJobDetailPage() {
       'Could not retrieve job file. Assign a printer before slicing.',
     );
   const backLink = (
-    <BackLink to="/jobs" className="mb-1">
+    <BackLink to={queuePath} className="mb-1">
       Back to queue
     </BackLink>
   );
@@ -472,7 +478,7 @@ export function PrintJobDetailPage() {
               title="Print job not found"
               description="Removed or invalid link."
               action={
-                <Button variant="outline" onClick={() => navigate('/jobs')}>
+                <Button variant="outline" onClick={() => navigate(queuePath)}>
                   Back to queue
                 </Button>
               }

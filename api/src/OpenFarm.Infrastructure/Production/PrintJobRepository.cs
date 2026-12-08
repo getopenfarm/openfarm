@@ -95,15 +95,19 @@ public sealed class PrintJobRepository(OpenFarmDbContext dbContext) : IPrintJobR
         var statusCounts = Enum.GetValues<PrintJobStatus>().ToDictionary(value => value.ToString(), _ => 0);
         foreach (var count in counts) statusCounts[count.Status.ToString()] = count.Count;
 
+        var hasStatus = Enum.TryParse<PrintJobStatus>(status, true, out var selectedStatus);
         if (string.Equals(status, "InProgress", StringComparison.OrdinalIgnoreCase))
             query = query.Where(j => j.Status == PrintJobStatus.Printing || j.Status == PrintJobStatus.Paused);
-        else if (Enum.TryParse<PrintJobStatus>(status, true, out var selectedStatus))
+        else if (hasStatus)
             query = query.Where(j => j.Status == selectedStatus);
         else
             query = query.Where(j => j.Status != PrintJobStatus.Cancelled);
 
         var totalCount = await query.CountAsync(cancellationToken);
-        var jobs = await query.OrderBy(j => j.QueuePosition).ThenBy(j => j.Id)
+        var ordered = hasStatus && TerminalStatuses.Contains(selectedStatus)
+            ? query.OrderBy(j => j.EndedAtUtc == null).ThenByDescending(j => j.EndedAtUtc)
+            : query.OrderBy(j => j.QueuePosition);
+        var jobs = await ordered.ThenBy(j => j.Id)
             .Include(j => j.Filaments).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(cancellationToken);
         return (jobs, totalCount, statusCounts);
     }

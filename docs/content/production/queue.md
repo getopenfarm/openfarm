@@ -26,6 +26,10 @@ A queued job can start automatically on a compatible ready printer. Before you s
 
 Open **Queue** and use its status tabs and part-name search. A job page shows the printer, production inputs, matched profiles, outcome, file, and available actions. Each printer shows progress while OpenFarm prepares and uploads its file. Physical printing starts separately.
 
+**Queued** shows dispatch priority within each section. **In progress** shows when a job started. **Completed**, **Failed**, and **Cancelled** show the latest outcomes first. Use **Back to queue** from a job page to return to the same tab, search, and page.
+
+If a job stays queued, select **Printer matching** in its row to check printer compatibility and readiness.
+
 Queue ordering affects selection among eligible jobs. Compatibility is a separate decision: a job near the top may remain blocked while a later compatible job runs.
 
 ## Change waiting work
@@ -36,7 +40,7 @@ The row action menu shows the operations available for that job:
 - **Pin to printer** restricts the job to one printer. **Unpin** restores automatic assignment.
 - **Remove job** cancels unsent work after confirmation.
 
-Pinning does not bypass matching. A pinned job waits if its printer is busy, offline, missing material, or incompatible. Open the blocking status or **Job diagnosis** for details.
+Pinning still requires a compatible, ready printer. A pinned job waits if its printer is busy, offline, missing material, or incompatible.
 
 ## Active work and external prints
 

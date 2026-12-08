@@ -7,9 +7,10 @@ import {
   within,
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PreferencesProvider } from '@/lib/preferences/usePreferences';
+import { PrintJobDetailPage } from './PrintJobDetailPage';
 import { QueuePage } from './QueuePage';
 
 vi.mock('./hooks/useProductionHub', () => ({ useProductionHub: vi.fn() }));
@@ -37,8 +38,11 @@ function renderPage() {
   const result = render(
     <QueryClientProvider client={queryClient}>
       <PreferencesProvider>
-        <MemoryRouter>
-          <QueuePage />
+        <MemoryRouter initialEntries={['/jobs']}>
+          <Routes>
+            <Route path="/jobs" element={<QueuePage />} />
+            <Route path="/jobs/:id" element={<PrintJobDetailPage />} />
+          </Routes>
         </MemoryRouter>
       </PreferencesProvider>
     </QueryClientProvider>,
@@ -344,6 +348,78 @@ describe('QueuePage', () => {
     );
   });
 
+  it('debounces history search and returns from a job to the same tab and page', async () => {
+    const endedAtUtc = '2026-10-18T15:00:00Z';
+    const requests = stub((params) => {
+      if (!params.has('view'))
+        return json({ id: 'completed-2', status: 'Completed' });
+      const page = params.get('page');
+      return json({
+        totalCount: params.get('view') === 'queue' ? 60 : 0,
+        statusCounts: { Completed: 60 },
+        items:
+          params.get('view') === 'queue'
+            ? [
+                {
+                  ...job(`completed-${page}`, `Bracket page ${page}`),
+                  status: params.get('status'),
+                  startedAtUtc: '2026-10-18T10:00:00Z',
+                  endedAtUtc,
+                },
+              ]
+            : [],
+      });
+    });
+    renderPage();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: /^Completed/ }));
+    await screen.findByRole('link', { name: 'Bracket page 1' });
+    const search = screen.getByRole('textbox', {
+      name: 'Search jobs by part name',
+    });
+    await user.type(search, 'Bracket');
+    await waitFor(() =>
+      expect(
+        requests.mock.calls.some(([url]) =>
+          url.toString().includes('search=Bracket'),
+        ),
+      ).toBe(true),
+    );
+    const searches = requests.mock.calls
+      .map(([url]) =>
+        new URL(url.toString(), window.location.origin).searchParams.get(
+          'search',
+        ),
+      )
+      .filter(Boolean);
+    expect(new Set(searches)).toEqual(new Set(['Bracket']));
+    const nextPage = await screen.findByRole('button', {
+      name: 'Next finite jobs page',
+    });
+    await waitFor(() => expect(nextPage).toBeEnabled());
+    await user.click(nextPage);
+    const jobLink = await screen.findByRole('link', { name: 'Bracket page 2' });
+    expect(
+      within(jobLink.closest('[role="row"]') as HTMLElement).getByText(
+        /^Ended /,
+      ),
+    ).toHaveAttribute('datetime', endedAtUtc);
+    await user.click(jobLink);
+    await user.click(
+      await screen.findByRole('link', { name: 'Back to queue' }),
+    );
+    expect(
+      await screen.findByRole('link', { name: 'Bracket page 2' }),
+    ).toBeVisible();
+    expect(screen.getByRole('tab', { name: /^Completed/ })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    expect(
+      screen.getByRole('textbox', { name: 'Search jobs by part name' }),
+    ).toHaveValue('Bracket');
+  });
+
   it('keeps the healthy section visible when the other fails and offers retry', async () => {
     let fail = true;
     stub((params) =>
@@ -483,51 +559,60 @@ describe('QueuePage', () => {
     ).toBeInTheDocument();
   });
 
-  it('keeps a waiting job neutral with the reason on hover, and shows why its last attempt failed', async () => {
-    stub((params) =>
-      json({
+  it('loads printer matching on demand and shows the last send failure in the row', async () => {
+    const matchingPath = '/api/v1/print-jobs/waiting/matching-diagnostics';
+    const requests = stub((params) => {
+      if (!params.has('view')) return json({ printers: [], jobChecks: [] });
+      return json({
         totalCount: params.get('view') === 'queue' ? 2 : 0,
         statusCounts: {},
         items:
           params.get('view') !== 'queue'
             ? []
             : [
-                {
-                  ...job('blocked', 'Blocked part'),
-                  isBlocked: true,
-                  blockingReason:
-                    "Printer A: Process profile '0.20mm Standard @BBL X1C' is not in Bambu Studio 2.7.1. Select another profile, or pin the part to another slicer. Configure in /printers/3f2a1b4c-0000-4000-8000-000000000001/edit.",
-                },
+                job('waiting', 'Waiting part'),
                 {
                   ...job('failed', 'Failed part'),
-                  isBlocked: false,
                   lastBlockReason: 'The slicer crashed.',
                 },
               ],
-      }),
-    );
+      });
+    });
+    const urls = () =>
+      requests.mock.calls.map(
+        ([input]) => new URL(input.toString(), window.location.origin),
+      );
     renderPage();
 
-    const blocked = (await screen.findByText('Blocked part')).closest(
+    const waiting = (await screen.findByText('Waiting part')).closest(
       '[role="row"]',
     ) as HTMLElement;
-    // Waiting is normal: a neutral link, the reason only on hover and in the dialog.
-    const matching = within(blocked).getByRole('button', {
-      name: 'Waiting for printer',
+    const matching = within(waiting).getByRole('button', {
+      name: 'Printer matching',
     });
-    expect(matching).not.toHaveClass('text-destructive');
-    expect(matching).toHaveAttribute(
-      'title',
-      expect.stringContaining('Process profile'),
-    );
     expect(
-      within(blocked).queryByText(/Process profile/),
-    ).not.toBeInTheDocument();
+      urls()
+        .filter(({ pathname }) => pathname === '/api/v1/print-jobs')
+        .map(({ searchParams }) => searchParams.get('includeMatching')),
+    ).toEqual(['false', 'false', 'false']);
+    expect(urls().some(({ pathname }) => pathname === matchingPath)).toBe(
+      false,
+    );
     const failed = screen
       .getByText('Failed part')
       .closest('[role="row"]') as HTMLElement;
     expect(
       within(failed).getByText('Last attempt failed: The slicer crashed.'),
     ).toBeInTheDocument();
+
+    matching.focus();
+    await userEvent.keyboard('{Enter}');
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Printer matching',
+    });
+    expect(await within(dialog).findByText('No printers')).toBeVisible();
+    expect(
+      urls().filter(({ pathname }) => pathname === matchingPath),
+    ).toHaveLength(1);
   });
 });

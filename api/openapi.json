@@ -3552,6 +3552,14 @@
               "type": "string",
               "nullable": true
             }
+          },
+          {
+            "name": "includeMatching",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "nullable": true
+            }
           }
         ],
         "responses": {

@@ -93,6 +93,48 @@ public class QueueOrderingAndPinningTests(ProductionTestFactory factory) : Produ
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task QueuePagesWaitingByPriorityAndCompletedByEndTime(bool backfill)
+    {
+        var client = await ClientAsync();
+        var part = await PartAsync();
+        var run = await RunAsync(client, part.Id, backfill ? null : 5);
+        List<PrintJob> jobs;
+        using (var scope = Factory.Services.CreateScope())
+        {
+            var repository = scope.ServiceProvider.GetRequiredService<IPrintJobRepository>();
+            jobs = (await repository.ListByProductionRunIdAsync(run.Id, default)).ToList();
+            if (backfill)
+            {
+                for (var position = 1; position <= 5; position++)
+                {
+                    var job = PrintJob.Create(part.Name, run.Lines[0].Requirements[0].Id, position,
+                        1, AssignmentMode.Unassigned, null, part.RevisionHash, part.RevisionNumber, []);
+                    await repository.AddAsync(job, default);
+                    jobs.Add(job);
+                }
+            }
+            var end = DateTimeOffset.UtcNow.AddMinutes(1);
+            jobs[0].MarkStarted(); jobs[0].MarkCompleted(end.AddMinutes(1));
+            jobs[2].MarkStarted(); jobs[2].MarkCompleted(end.AddMinutes(2));
+            jobs[4].MarkStarted(); jobs[4].MarkCompleted(end);
+            await repository.SaveChangesAsync(default);
+        }
+
+        var view = backfill ? "backfill" : "queue";
+        var path = $"/api/v1/print-jobs?view={view}&includeMatching=false&search={Uri.EscapeDataString(part.Name)}";
+        var waiting = await client.GetFromJsonAsync<ListQueueJobsResponse>($"{path}&status=Queued");
+        waiting!.Items.Select(item => item.JobId).Should().Equal(jobs[1].Id, jobs[3].Id);
+
+        var newest = await client.GetFromJsonAsync<ListQueueJobsResponse>($"{path}&status=Completed&pageSize=1");
+        newest!.TotalCount.Should().Be(3);
+        newest.Items.Select(item => item.JobId).Should().Equal(jobs[2].Id);
+        var next = await client.GetFromJsonAsync<ListQueueJobsResponse>($"{path}&status=Completed&pageSize=1&page=2");
+        next!.Items.Select(item => item.JobId).Should().Equal(jobs[0].Id);
+    }
+
+    [Theory]
     [InlineData("unknown")]
     [InlineData("1")]
     [InlineData("")]
@@ -101,6 +143,34 @@ public class QueueOrderingAndPinningTests(ProductionTestFactory factory) : Produ
         var client = await ClientAsync();
         var response = await client.GetAsync($"/api/v1/print-jobs?status={status}");
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task QueueCanSkipPrinterMatchingAndStillDiagnoseTheJob()
+    {
+        var client = await ClientAsync();
+        var part = await PartAsync();
+        var printer = await PrinterAsync(state: "FINISH");
+        var run = await RunAsync(client, part.Id, pinned: printer.Id);
+        var job = (await JobsAsync(run.Id)).Single();
+        var path = $"/api/v1/print-jobs?view=queue&status=Queued&search={Uri.EscapeDataString(part.Name)}";
+
+        var matchingPage = await client.GetFromJsonAsync<ListQueueJobsResponse>(path);
+        var page = await client.GetFromJsonAsync<ListQueueJobsResponse>($"{path}&includeMatching=false");
+        var matchingRow = matchingPage!.Items.Should().ContainSingle().Subject;
+        var row = page!.Items.Should().ContainSingle().Subject;
+        matchingRow.IsBlocked.Should().BeTrue();
+        matchingRow.BlockingReason.Should().Contain(printer.Name).And.Contain("Printer availability");
+        row.Should().BeEquivalentTo(matchingRow, options => options
+            .Excluding(item => item.IsBlocked).Excluding(item => item.BlockingReason));
+        row.IsBlocked.Should().BeFalse();
+        row.BlockingReason.Should().BeNull();
+        page.TotalCount.Should().Be(matchingPage.TotalCount);
+        page.StatusCounts.Should().BeEquivalentTo(matchingPage.StatusCounts);
+
+        var diagnostics = await client.GetFromJsonAsync<JobMatchingDiagnostics>($"/api/v1/print-jobs/{job.Id}/matching-diagnostics");
+        diagnostics!.Outcome.Should().Be("Blocked");
+        diagnostics.Summary.Should().Be(matchingRow.BlockingReason);
     }
 
     [Fact]
