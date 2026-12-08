@@ -326,25 +326,36 @@ describe('QueuePage', () => {
     );
     await screen.findByText('51–100 of 1001');
     await userEvent.click(screen.getByRole('tab', { name: 'Cancelled 10' }));
+    const requestedViews = (search: string | null) =>
+      [
+        ...new Set(
+          fetchMock.mock.calls
+            .map(
+              ([url]) =>
+                new URL(url.toString(), window.location.origin).searchParams,
+            )
+            .filter(
+              (params) =>
+                params.get('status') === 'Cancelled' &&
+                params.get('page') === '1' &&
+                (params.get('search') ?? '') === (search ?? ''),
+            )
+            .map((params) => params.get('view')),
+        ),
+      ].sort();
     await waitFor(() =>
-      expect(
-        fetchMock.mock.calls.filter(
-          ([url]) =>
-            url.toString().includes('status=Cancelled') &&
-            url.toString().includes('page=1'),
-        ).length,
-      ).toBe(3),
+      expect(requestedViews(null)).toEqual(['backfill', 'external', 'queue']),
     );
     fireEvent.change(
       screen.getByRole('textbox', { name: 'Search jobs by part name' }),
       { target: { value: 'Bracket' } },
     );
     await waitFor(() =>
-      expect(
-        fetchMock.mock.calls.filter(([url]) =>
-          url.toString().includes('search=Bracket'),
-        ).length,
-      ).toBe(3),
+      expect(requestedViews('Bracket')).toEqual([
+        'backfill',
+        'external',
+        'queue',
+      ]),
     );
   });
 
