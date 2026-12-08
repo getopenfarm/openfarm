@@ -19,6 +19,7 @@ import type {
 } from '@/lib/api/generated/endpoints.schemas';
 import { formatCost, formatWeight } from '@/lib/formatUnits';
 import { pluralize } from '@/lib/pluralize';
+import { assignmentMatchesVariant } from '../lib/profileAssignmentTarget';
 import {
   type FilamentVariantDraft,
   VariantDialog,
@@ -118,16 +119,18 @@ export function VariantsCard({
           <EmptyState
             size="sm"
             title="No variants"
-            description="Add one variant per color."
+            description="Add a named variant for each filament option."
           />
         ) : (
           <ul className="divide-y rounded-lg border">
             {variants.map((variant, index) => {
-              const overrideCount = assignments.filter(
-                (a) => a.colorHex === variant.colorHex,
+              const overrideCount = assignments.filter((a) =>
+                assignmentMatchesVariant(a, variant),
               ).length;
               const hasIssue = issues.some(
-                (issue) => issue.assignment?.colorHex === variant.colorHex,
+                (issue) =>
+                  issue.assignment &&
+                  assignmentMatchesVariant(issue.assignment, variant),
               );
               const variantStock = stock.find(
                 (row) => row.filamentVariantId === variant.id,
@@ -194,6 +197,9 @@ export function VariantsCard({
         inheritedLowStockDays={inheritedLowStockDays}
         materialType={materialType}
         assignments={assignments}
+        existingNames={variants
+          .filter((_, index) => index !== editIndex)
+          .map((v) => v.colorName)}
         onSave={(result) => {
           onSave(editIndex, result);
           setDialogOpen(false);

@@ -116,7 +116,7 @@ public static class ProductionDispatchMatcher
         {
             var satisfiable = printerLoadedMaterials.Any(loaded => loaded.NozzleMm == requiredNozzleMm &&
                 (required.MaterialType is null || required.MaterialType == loaded.MaterialType) &&
-                (required.ColorHex is null || string.Equals(required.ColorHex, loaded.ColorHex, StringComparison.OrdinalIgnoreCase)));
+                (required.ColorHex is null || OpenFarm.Domain.FilamentTracking.FilamentColorHex.Matches(required.ColorHex, loaded.ColorHex)));
 
             if (!satisfiable)
             {

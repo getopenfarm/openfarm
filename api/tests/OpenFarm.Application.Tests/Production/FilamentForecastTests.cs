@@ -7,6 +7,15 @@ namespace OpenFarm.Application.Tests.Production;
 
 public sealed class FilamentForecastTests
 {
+    [Theory]
+    [InlineData("000000", "#000000")]
+    [InlineData("#12ab34", "12AB34")]
+    [InlineData("12AB34FF", "#12ab34")]
+    public void SharedDemandUsesTheSameKeyForFileAndCatalogHexFormats(string file, string catalog)
+    {
+        ColourKey.Of("PLA", file).Should().Be(ColourKey.Of("PLA", catalog));
+    }
+
     private static readonly DateOnly Today = new(2026, 11, 11);
     private static readonly ColourKey BlackPla = ColourKey.Of("PLA", "000000");
 

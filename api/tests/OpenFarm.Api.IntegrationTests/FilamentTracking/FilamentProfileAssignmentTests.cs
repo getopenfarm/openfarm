@@ -19,6 +19,95 @@ namespace OpenFarm.Api.IntegrationTests.FilamentTracking;
 public class FilamentProfileAssignmentTests(ProductionTestFactory factory) : ProductionTestContext(factory), IClassFixture<ProductionTestFactory>
 {
     [Fact]
+    public async Task SameColorVariantsKeepSeparateProfilesAcrossCreateReadAndEdit()
+    {
+        var client = await ClientAsync();
+        Guid firstProfileId, secondProfileId;
+        using (var scope = Factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<OpenFarmDbContext>();
+            var first = FilamentProfile.Create("Jade PLA", ProfileSourceFormat.OrcaSlicer, null,
+                """{"filament_type":["PLA"],"nozzle_diameter":["0.4"]}""");
+            var second = FilamentProfile.Create("Silk Jade PLA", ProfileSourceFormat.OrcaSlicer, null,
+                """{"filament_type":["PLA"],"nozzle_diameter":["0.4"]}""");
+            db.FilamentProfiles.AddRange(first, second);
+            await db.SaveChangesAsync();
+            firstProfileId = first.Id; secondProfileId = second.Id;
+        }
+        var vendor = (await (await client.PostAsJsonAsync("/api/v1/vendors", new CreateVendorRequest { Name = Guid.NewGuid().ToString() }))
+            .Content.ReadFromJsonAsync<VendorResponse>())!;
+        var created = await client.PostAsJsonAsync("/api/v1/filaments", new CreateFilamentRequest
+        {
+            VendorId = vendor.Id,
+            Material = "PLA Basic",
+            MaterialType = "PLA",
+            Variants = [new() { ColorName = "Jade", ColorHex = " A1B2C3 " }, new() { ColorName = "Silk Jade", ColorHex = "#a1b2c3" }],
+            ProfileAssignments = [new("Bambu", "P1S", 0.4m, firstProfileId, ColorName: "Jade"),
+                new("Bambu", "P1S", 0.4m, secondProfileId, ColorName: "Silk Jade")],
+        });
+        created.StatusCode.Should().Be(HttpStatusCode.Created, await created.Content.ReadAsStringAsync());
+        var filament = (await created.Content.ReadFromJsonAsync<FilamentResponse>())!;
+        filament.Variants.Select(v => v.ColorHex).Should().OnlyContain(hex => hex == "#a1b2c3");
+        var jade = filament.Variants.Single(v => v.ColorName == "Jade");
+        var silk = filament.Variants.Single(v => v.ColorName == "Silk Jade");
+        var route = $"/api/v1/filaments/{filament.Id}/profile-assignments";
+        var read = (await client.GetFromJsonAsync<FilamentProfileAssignmentsResponse>(route))!;
+        read.Assignments.Should().Contain(a => a.FilamentVariantId == jade.Id && a.FilamentProfileId == firstProfileId);
+        read.Assignments.Should().Contain(a => a.FilamentVariantId == silk.Id && a.FilamentProfileId == secondProfileId);
+        // A new same-color variant and existing ID references can be saved together.
+        var saved = await client.PutAsJsonAsync($"/api/v1/filaments/{filament.Id}", new EditFilamentRequest
+        {
+            VendorId = vendor.Id,
+            Material = filament.Material,
+            MaterialType = filament.MaterialType,
+            NewVariants = [new() { ColorName = "Matte Jade", ColorHex = "#A1B2C3" }],
+            ProfileAssignments = [new("Bambu", "P1S", 0.4m, secondProfileId, FilamentVariantId: jade.Id),
+                new("Bambu", "P1S", 0.4m, secondProfileId, FilamentVariantId: silk.Id),
+                new("Bambu", "P1S", 0.4m, firstProfileId, ColorName: "Matte Jade")],
+        });
+        saved.StatusCode.Should().Be(HttpStatusCode.OK, await saved.Content.ReadAsStringAsync());
+        var updated = (await saved.Content.ReadFromJsonAsync<FilamentResponse>())!;
+        var matte = updated.Variants.Single(v => v.ColorName == "Matte Jade");
+        var listed = (await client.GetFromJsonAsync<ListFilamentsResponse>("/api/v1/filaments"))!.Filaments.Single(f => f.Id == filament.Id);
+        listed.ProfileAssignments.Should().HaveCount(3);
+        listed.ProfileAssignments.Should().Contain(a => a.FilamentVariantId == matte.Id && a.FilamentProfileId == firstProfileId);
+        using (var scope = Factory.Services.CreateScope())
+        {
+            var row = await scope.ServiceProvider.GetRequiredService<IFilamentRepository>().GetByIdAsync(filament.Id, default);
+            row!.ResolveProfileId("Bambu", "P1S", 0.4m, jade.Id).Should().Be(secondProfileId);
+            row.ResolveProfileId("Bambu", "P1S", 0.4m, silk.Id).Should().Be(secondProfileId);
+            row.ResolveProfileId("Bambu", "P1S", 0.4m, matte.Id).Should().Be(firstProfileId);
+        }
+        var invalidCreate = await client.PostAsJsonAsync("/api/v1/filaments", new CreateFilamentRequest
+        {
+            VendorId = vendor.Id,
+            Material = "Invalid custom color",
+            MaterialType = "PLA",
+            Variants = [new() { ColorName = "Invalid", ColorHex = "#gggggg" }],
+        });
+        invalidCreate.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var invalidEdit = await client.PutAsJsonAsync($"/api/v1/filaments/{filament.Id}", new EditFilamentRequest
+        {
+            VendorId = vendor.Id,
+            Material = filament.Material,
+            MaterialType = filament.MaterialType,
+            NewVariants = [new() { ColorName = "Invalid", ColorHex = "#12345678" }],
+            ProfileAssignments = listed.ProfileAssignments,
+        });
+        invalidEdit.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        // An old client's ambiguous hex must be rejected without replacing the saved assignments.
+        var rejected = await client.PutAsJsonAsync($"/api/v1/filaments/{filament.Id}", new EditFilamentRequest
+        {
+            VendorId = vendor.Id,
+            Material = filament.Material,
+            MaterialType = filament.MaterialType,
+            ProfileAssignments = [new("Bambu", "P1S", 0.4m, firstProfileId, "#a1b2c3")],
+        });
+        rejected.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        (await client.GetFromJsonAsync<FilamentProfileAssignmentsResponse>(route))!.Assignments.Should().HaveCount(3);
+    }
+
+    [Fact]
     public async Task FleetGroupsReportedHardwareAndRetainsOfflineNozzlesWithoutUsingProfiles()
     {
         var client = await ClientAsync();

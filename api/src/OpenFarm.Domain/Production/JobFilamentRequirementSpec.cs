@@ -1,3 +1,5 @@
+using OpenFarm.Domain.FilamentTracking;
+
 namespace OpenFarm.Domain.Production;
 
 /// <summary>
@@ -24,5 +26,5 @@ public sealed record JobFilamentRequirementSpec(string? MaterialType, string? De
         (MaterialType is null || MaterialType == materialType)
         && (NarrowFilamentVariantId is { } variant ? variant == variantId
             : NarrowFilamentId is { } filament ? filament == filamentId
-            : AnyColor || DetectedColorHex is null || string.Equals(DetectedColorHex, colorHex, StringComparison.OrdinalIgnoreCase));
+            : AnyColor || DetectedColorHex is null || FilamentColorHex.Matches(DetectedColorHex, colorHex));
 }

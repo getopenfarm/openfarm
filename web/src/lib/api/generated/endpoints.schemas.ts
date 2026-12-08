@@ -2604,6 +2604,10 @@ export interface FilamentProfileAssignmentInput {
   filamentProfileId?: string;
   /** @nullable */
   colorHex?: string | null;
+  /** @nullable */
+  filamentVariantId?: string | null;
+  /** @nullable */
+  colorName?: string | null;
 }
 
 export interface FilamentVariantResponse {

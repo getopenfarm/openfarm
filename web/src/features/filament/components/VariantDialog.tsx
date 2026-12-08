@@ -2,6 +2,7 @@ import { RotateCcwIcon } from 'lucide-react';
 import { type FormEvent, useEffect, useState } from 'react';
 import { PermissionButton as Button } from '@/components/PermissionButton';
 import { Swatch } from '@/components/swatch/Swatch';
+import { ColorPicker } from '@/components/ui/color-picker';
 import {
   Dialog,
   DialogDescription,
@@ -13,8 +14,6 @@ import {
   FieldError,
   FieldGroup,
   FieldLabel,
-  FieldLegend,
-  FieldSet,
 } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { MoneyInput } from '@/components/ui/money-input';
@@ -23,8 +22,12 @@ import { useCurrency } from '@/features/settings/generalSettings';
 import { UnitInput } from '@/features/spools/components/UnitInput';
 import type { FilamentProfileAssignmentInput } from '@/lib/api/generated/endpoints.schemas';
 import { formatCost, formatWeight } from '@/lib/formatUnits';
-import { cn } from '@/lib/utils';
 import { NAMED_COLOR_SWATCHES } from '../lib/colorSwatches';
+import {
+  assignmentMatchesVariant,
+  isDefaultAssignment,
+  variantAssignmentTarget,
+} from '../lib/profileAssignmentTarget';
 import {
   type AssignmentRow,
   matchesRow,
@@ -44,7 +47,7 @@ export interface FilamentVariantDraft {
 
 export interface VariantDialogResult {
   variant: FilamentVariantDraft;
-  /** Profile overrides for this color, keyed to `variant.colorHex`. */
+  /** Profile overrides identify this variant by saved ID or draft name. */
   overrides: FilamentProfileAssignmentInput[];
 }
 
@@ -77,6 +80,7 @@ interface VariantDialogProps {
   materialType: string;
   /** Every assignment in the draft: defaults (no color) and all color overrides. */
   assignments: FilamentProfileAssignmentInput[];
+  existingNames?: string[];
   onSave: (result: VariantDialogResult) => void;
 }
 
@@ -89,10 +93,13 @@ export function VariantDialog({
   inheritedLowStockDays,
   materialType,
   assignments,
+  existingNames = [],
   onSave,
 }: VariantDialogProps) {
   const currency = useCurrency();
   const [draft, setDraft] = useState<FilamentVariantDraft>(emptyVariant());
+  const [colorValid, setColorValid] = useState(true);
+  const [nameEdited, setNameEdited] = useState(false);
   // Row key -> profile id; a missing key inherits the row's default.
   const [overrides, setOverrides] = useState<Record<string, string>>({});
   const { fleet, rows } = useAssignmentRows(assignments);
@@ -101,10 +108,12 @@ export function VariantDialog({
   // biome-ignore lint/correctness/useExhaustiveDependencies: seed on open only
   useEffect(() => {
     if (!open) return;
-    const existing = assignments.filter(
-      (a) => variant && a.colorHex === variant.colorHex,
+    const existing = assignments.filter((a) =>
+      assignmentMatchesVariant(a, variant),
     );
     setDraft(variant ?? emptyVariant());
+    setColorValid(true);
+    setNameEdited(Boolean(variant));
     setOverrides(
       Object.fromEntries(
         existing.map((a) => [rowKey(a), a.filamentProfileId ?? '']),
@@ -113,6 +122,9 @@ export function VariantDialog({
   }, [open]);
 
   const isSaved = Boolean(draft.id);
+  const colorInvalid = !isSaved && !colorValid;
+  const nameDuplicate =
+    !isSaved && existingNames.includes(draft.colorName.trim());
   const priceInvalid = draft.pricePerKg != null && draft.pricePerKg < 0;
   const lowStockInvalid =
     draft.lowStockGrams != null && draft.lowStockGrams < 0;
@@ -125,6 +137,8 @@ export function VariantDialog({
     );
   const canSave =
     draft.colorName.trim().length > 0 &&
+    !nameDuplicate &&
+    !colorInvalid &&
     !priceInvalid &&
     !lowStockInvalid &&
     !lowStockDaysInvalid;
@@ -145,9 +159,14 @@ export function VariantDialog({
     // outer form's onSubmit.
     event.preventDefault();
     event.stopPropagation();
-    if (!canSave) return;
+    const colorHex = draft.colorHex;
+    if (!canSave || !colorHex) return;
     onSave({
-      variant: { ...draft, colorName: draft.colorName.trim() },
+      variant: {
+        ...draft,
+        colorName: draft.colorName.trim(),
+        colorHex,
+      },
       overrides: rows
         .filter((row) => overrides[rowKey(row)])
         .map((row) => ({
@@ -155,7 +174,11 @@ export function VariantDialog({
           modelCode: row.modelCode,
           nozzleDiameterMm: row.nozzleDiameterMm,
           filamentProfileId: overrides[rowKey(row)],
-          colorHex: draft.colorHex,
+          ...variantAssignmentTarget({
+            ...draft,
+            colorName: draft.colorName.trim(),
+            colorHex,
+          }),
         })),
     });
   }
@@ -203,56 +226,45 @@ export function VariantDialog({
         <form id="variant-dialog-form" onSubmit={handleSubmit} noValidate>
           <FieldGroup className="gap-6">
             {!isSaved && (
-              <FieldGroup className="gap-4">
-                <Field>
+              <FieldGroup className="grid gap-4 sm:grid-cols-2">
+                <Field data-invalid={nameDuplicate || undefined}>
                   <FieldLabel htmlFor="variant-color-name">Name</FieldLabel>
                   <Input
                     id="variant-color-name"
                     value={draft.colorName}
-                    onChange={(event) =>
+                    aria-invalid={nameDuplicate || undefined}
+                    aria-describedby={
+                      nameDuplicate ? 'variant-name-error' : undefined
+                    }
+                    onChange={(event) => {
+                      setNameEdited(true);
                       setDraft((prev) => ({
                         ...prev,
                         colorName: event.target.value,
-                      }))
-                    }
+                      }));
+                    }}
                     placeholder="e.g. Black"
                   />
+                  {nameDuplicate && (
+                    <FieldError id="variant-name-error">
+                      A variant with this name already exists.
+                    </FieldError>
+                  )}
                 </Field>
 
-                <FieldSet>
-                  <FieldLegend variant="label">Color</FieldLegend>
-                  <div className="flex flex-wrap gap-2">
-                    {NAMED_COLOR_SWATCHES.map((option) => (
-                      <button
-                        key={option.hex}
-                        type="button"
-                        aria-label={option.name}
-                        aria-pressed={draft.colorHex === option.hex}
-                        onClick={() =>
-                          setDraft((prev) => ({
-                            ...prev,
-                            colorHex: option.hex,
-                            // Name follows the swatch until the user types a custom one.
-                            colorName:
-                              !prev.colorName ||
-                              NAMED_COLOR_SWATCHES.some(
-                                (swatch) => swatch.name === prev.colorName,
-                              )
-                                ? option.name
-                                : prev.colorName,
-                          }))
-                        }
-                        className={cn(
-                          'flex rounded-[6px] p-0.5 ring-1 ring-transparent transition-all',
-                          draft.colorHex === option.hex &&
-                            'ring-2 ring-ring ring-offset-1 ring-offset-background',
-                        )}
-                      >
-                        <Swatch colorHex={option.hex} size="lg" />
-                      </button>
-                    ))}
-                  </div>
-                </FieldSet>
+                <ColorPicker
+                  value={draft.colorHex}
+                  presets={NAMED_COLOR_SWATCHES}
+                  onValidityChange={setColorValid}
+                  onChange={(colorHex, preset) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      colorHex,
+                      colorName:
+                        preset && !nameEdited ? preset.name : prev.colorName,
+                    }))
+                  }
+                />
               </FieldGroup>
             )}
 
@@ -375,7 +387,7 @@ export function VariantDialog({
                 const label = rowLabel(row);
                 const id = `variant-profile-${rowKey(row)}`;
                 const hasDefault = assignments.some(
-                  (a) => matchesRow(a, row) && !a.colorHex,
+                  (a) => matchesRow(a, row) && isDefaultAssignment(a),
                 );
                 const value = overrides[rowKey(row)];
                 return (

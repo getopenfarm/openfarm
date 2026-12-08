@@ -1,5 +1,6 @@
 using OpenFarm.Application.Common;
 using OpenFarm.Application.FilamentTracking;
+using OpenFarm.Domain.FilamentTracking;
 
 namespace OpenFarm.Application.Production;
 
@@ -11,7 +12,8 @@ public sealed record FilamentShortage(Guid FilamentVariantId, decimal QueuedGram
 /// <summary>A material and colour as job matching compares them: material exactly, hex ignoring case.</summary>
 public readonly record struct ColourKey(string MaterialType, string ColorHex)
 {
-    public static ColourKey Of(string materialType, string colorHex) => new(materialType, colorHex.ToUpperInvariant());
+    public static ColourKey Of(string materialType, string colorHex) => new(materialType,
+        FilamentColorHex.Normalize(colorHex) ?? colorHex.ToUpperInvariant());
 }
 
 /// <summary>
@@ -93,5 +95,5 @@ public sealed class GetFilamentShortagesQueryHandler(
             ? stock.Where(s => s.FilamentVariantId == id)
             : stock.Where(s => materialType is not null && colorHex is not null
                 && s.MaterialType == materialType
-                && string.Equals(s.ColorHex, colorHex, StringComparison.OrdinalIgnoreCase));
+                && FilamentColorHex.Matches(s.ColorHex, colorHex));
 }

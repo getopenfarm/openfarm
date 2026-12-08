@@ -162,13 +162,13 @@ public sealed class RepresentativeFilamentResolverTests
     }
 
     [Fact]
-    public async Task DuplicateAndForeignColourAssignmentsAreRejected()
+    public async Task DuplicateAndForeignVariantAssignmentsAreRejected()
     {
         var f = new Fixture();
         var act = () => f.Assignments.ReplaceAsync(f.Filament, [new("Bambu", "P1S", 0.4m, f.Default.Id), new("Bambu", "P1S", 0.4m, f.Default.Id)], default);
         await act.Should().ThrowAsync<SlicingProfileUnconfiguredException>().WithMessage("*Duplicate*");
         act = () => f.AssignAsync("#ffffff");
-        await act.Should().ThrowAsync<SlicingProfileUnconfiguredException>().WithMessage("*colour override*");
+        await act.Should().ThrowAsync<SlicingProfileUnconfiguredException>().WithMessage("*variant override*");
     }
     [Fact]
     public async Task UnusedLoadedSpoolWithoutAssignmentDoesNotBlockAnAssignedMatchingSpool()

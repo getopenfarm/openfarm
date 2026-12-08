@@ -25,7 +25,7 @@ public sealed class McpFilamentForecastTests(McpTestFactory factory) : Productio
             "filaments:list", "spools:list", "print-jobs:view", "production-runs:create", "printers:list")).Credential);
 
         var colours = (await client.CallToolAsync("openfarm_list_filaments", new Dictionary<string, object?> { ["coverDays"] = 30 })).StructuredContent!.Value
-            .GetProperty("colours").EnumerateArray().Where(c => c.GetProperty("colorHex").GetString() == Hex).ToList();
+            .GetProperty("colours").EnumerateArray().Where(c => c.GetProperty("colorHex").GetString() == "#12ab34").ToList();
 
         colours.Select(c => c.GetProperty("filamentVariantId").GetGuid()).Should().BeEquivalentTo([first, second]);
         colours.Should().OnlyContain(c => c.GetProperty("sharedQueuedGrams").GetDecimal() == 1500 && c.GetProperty("queuedGrams").GetDecimal() == 0);

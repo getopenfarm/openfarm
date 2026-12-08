@@ -16464,6 +16464,15 @@
           "colorHex": {
             "type": "string",
             "nullable": true
+          },
+          "filamentVariantId": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true
+          },
+          "colorName": {
+            "type": "string",
+            "nullable": true
           }
         }
       },
