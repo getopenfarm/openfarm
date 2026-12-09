@@ -43,25 +43,37 @@ public sealed class FilamentVariant
 
     public Guid FilamentId { get; }
 
-    public string ColorName { get; }
+    public string ColorName { get; private set; }
 
-    public string ColorHex { get; }
+    public string ColorHex { get; private set; }
 
     public DateTimeOffset CreatedAtUtc { get; }
 
     internal static FilamentVariant Create(Guid filamentId, string colorName, string colorHex)
     {
+        return new FilamentVariant(Guid.NewGuid(), filamentId, NormalizeColorName(colorName),
+            NormalizeColorHex(colorHex), DateTimeOffset.UtcNow);
+    }
+
+    public void UpdateColor(string? colorName, string? colorHex)
+    {
+        var name = colorName is null ? ColorName : NormalizeColorName(colorName);
+        var hex = colorHex is null ? ColorHex : NormalizeColorHex(colorHex);
+        ColorName = name;
+        ColorHex = hex;
+    }
+
+    private static string NormalizeColorName(string colorName)
+    {
         if (string.IsNullOrWhiteSpace(colorName))
-        {
             throw new ArgumentException("Color name is required.", nameof(colorName));
-        }
+        return colorName.Trim();
+    }
 
+    private static string NormalizeColorHex(string colorHex)
+    {
         if (colorHex is null || !System.Text.RegularExpressions.Regex.IsMatch(colorHex.Trim(), ColorHexPattern))
-        {
             throw new ArgumentException("Color hex must contain six hexadecimal digits, for example #12ab34.", nameof(colorHex));
-        }
-
-        return new FilamentVariant(Guid.NewGuid(), filamentId, colorName.Trim(),
-            "#" + colorHex.Trim().TrimStart('#').ToLowerInvariant(), DateTimeOffset.UtcNow);
+        return "#" + colorHex.Trim().TrimStart('#').ToLowerInvariant();
     }
 }

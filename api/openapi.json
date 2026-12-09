@@ -16648,6 +16648,14 @@
             "type": "integer",
             "format": "int32",
             "nullable": true
+          },
+          "colorName": {
+            "type": "string",
+            "nullable": true
+          },
+          "colorHex": {
+            "type": "string",
+            "nullable": true
           }
         }
       },

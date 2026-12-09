@@ -141,7 +141,13 @@ function stubFetch(onRequest?: (url: string, init?: RequestInit) => void) {
             JSON.stringify({
               ...FILAMENTS[0],
               variants: [
-                ...(FILAMENTS[0].variants ?? []),
+                ...(FILAMENTS[0].variants ?? []).map((variant) => {
+                  const update = body.variantPrices?.find(
+                    (row: { variantId: string }) =>
+                      row.variantId === variant.id,
+                  );
+                  return { ...variant, ...update };
+                }),
                 ...body.newVariants.map(
                   (v: { colorName: string; colorHex: string }, i: number) => ({
                     id: `var-new-${i}`,
@@ -599,6 +605,47 @@ describe('FilamentFormPage', () => {
       pricePerKg: 25,
       variantPrices: [{ variantId: 'var-1', pricePerKg: null }],
     });
+  });
+
+  it('saves a new name and custom color for the same saved variant', async () => {
+    const user = userEvent.setup();
+    const writes: Record<string, unknown>[] = [];
+    renderEditPage('f-1', (_url, init) => {
+      if (init?.method === 'PUT') writes.push(JSON.parse(init.body as string));
+    });
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Edit Galaxy Black' }),
+    );
+    const dialog = within(screen.getByRole('dialog'));
+    expect(dialog.getByLabelText('Name')).toHaveValue('Galaxy Black');
+    const hex = dialog.getByLabelText('Hex color');
+    expect(hex).toHaveValue('#18181b');
+    await user.clear(hex);
+    await user.type(hex, '#123xyz');
+    const update = dialog.getByRole('button', { name: 'Update variant' });
+    expect(update).toBeDisabled();
+    await user.click(dialog.getByRole('button', { name: 'Blue' }));
+    const name = dialog.getByLabelText('Name');
+    expect(name).toHaveValue('Galaxy Black');
+    await user.clear(name);
+    await user.type(name, 'Galaxy Blue');
+    await user.clear(hex);
+    await user.type(hex, 'a1b2c3');
+    await user.click(update);
+
+    expect(writes).toHaveLength(0);
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0]).toMatchObject({
+      newVariants: [],
+      variantPrices: [
+        { variantId: 'var-1', colorName: 'Galaxy Blue', colorHex: '#a1b2c3' },
+      ],
+    });
+    expect(await screen.findByText('Filament saved.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Edit Galaxy Blue' }));
+    expect(screen.getByLabelText('Hex color')).toHaveValue('#a1b2c3');
   });
 
   it('stages a color profile override from the variant dialog', async () => {

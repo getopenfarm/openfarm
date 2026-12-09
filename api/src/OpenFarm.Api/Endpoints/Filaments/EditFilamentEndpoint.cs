@@ -44,7 +44,7 @@ public sealed class EditFilamentRequest : IActivityLoggable
     [System.Text.Json.Serialization.JsonIgnore]
     public bool HasLowStockDays { get; private set; }
 
-    /// <summary>Each listed colour's own price and low-stock thresholds; every value is replaced, null clearing it.</summary>
+    /// <summary>Each listed variant's price and thresholds are replaced. Omit its color name or hex to keep that value.</summary>
     public IReadOnlyList<FilamentVariantPriceInput> VariantPrices { get; set; } = [];
 
     public Guid Id { get; set; }
@@ -79,6 +79,10 @@ public sealed class EditFilamentRequestValidator : AbstractValidator<EditFilamen
         RuleForEach(x => x.VariantPrices).ChildRules(price =>
         {
             price.RuleFor(p => p.VariantId).NotEmpty();
+            price.RuleFor(p => p.ColorName).NotEmpty().When(p => p.ColorName is not null);
+            price.RuleFor(p => p.ColorHex).Must(hex =>
+                System.Text.RegularExpressions.Regex.IsMatch(hex!.Trim(), FilamentVariant.ColorHexPattern))
+                .When(p => p.ColorHex is not null);
             price.RuleFor(p => p.PricePerKg).GreaterThanOrEqualTo(0);
             price.RuleFor(p => p.LowStockGrams).GreaterThanOrEqualTo(0);
             price.RuleFor(p => p.LowStockDays).InclusiveBetween(0, Filament.MaxLowStockDays).When(p => p.LowStockDays is not null);
@@ -99,7 +103,7 @@ public sealed class EditFilamentRequestValidator : AbstractValidator<EditFilamen
     }
 }
 
-/// <summary>PUT /api/v1/filaments/{id} — updates vendor/material/type, adds colour variants and replaces profile assignments in one all-or-nothing save. Existing variant identity and color stay immutable; prices can be updated.</summary>
+/// <summary>PUT /api/v1/filaments/{id} — updates vendor/material/type, adds colour variants and replaces profile assignments in one all-or-nothing save. Existing variants can be updated by ID.</summary>
 [Permission("filaments:assign-profiles")]
 public sealed class EditFilamentEndpoint(EditFilamentHandler handler, IVendorRepository vendorRepository)
     : Endpoint<EditFilamentRequest, FilamentResponse>

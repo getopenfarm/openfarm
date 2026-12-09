@@ -174,6 +174,64 @@ public class EditFilamentEndpointTests(ProductionTestFactory factory) : Producti
     }
 
     [Fact]
+    public async Task Edit_UpdatesExistingVariantColorsAndRetainsProfileAssignment()
+    {
+        var client = await ClientAsync();
+        var filament = await FilamentAsync(client);
+        var black = filament.Variants.Single();
+        var profileId = await FilamentProfileAsync();
+        var url = $"/api/v1/filaments/{filament.Id}";
+        var request = new EditFilamentRequest
+        {
+            VendorId = filament.VendorId,
+            Material = filament.Material,
+            MaterialType = filament.MaterialType,
+            NewVariants = [new() { ColorName = "Blue", ColorHex = "#0000ff" }],
+            ProfileAssignments = [new("Bambu", "P1S", 0.4m, profileId, FilamentVariantId: black.Id)],
+        };
+        (await client.PutAsJsonAsync(url, request)).EnsureSuccessStatusCode();
+        var blue = (await ReloadAsync(client, filament.Id)).Variants.Single(v => v.ColorName == "Blue");
+
+        request.NewVariants = [];
+        request.VariantPrices =
+        [
+            new(black.Id, null, ColorName: "Blue", ColorHex: " A1B2C3 "),
+            new(blue.Id, null, ColorName: "Black", ColorHex: "#a1b2c3"),
+        ];
+        var response = await client.PutAsJsonAsync(url, request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        var saved = await ReloadAsync(client, filament.Id);
+        saved.Variants.Should().HaveCount(2);
+        saved.Variants.Should().Contain(v => v.Id == black.Id && v.ColorName == "Blue" && v.ColorHex == "#a1b2c3");
+        saved.Variants.Should().Contain(v => v.Id == blue.Id && v.ColorName == "Black" && v.ColorHex == "#a1b2c3");
+        saved.ProfileAssignments.Should().ContainSingle(a => a.FilamentVariantId == black.Id
+            && a.FilamentProfileId == profileId && a.ColorName == "Blue" && a.ColorHex == "#a1b2c3");
+    }
+
+    [Theory]
+    [InlineData(" Blue ", "#abcdef", HttpStatusCode.Conflict)]
+    [InlineData("Cyan", "#abcxyz", HttpStatusCode.BadRequest)]
+    public async Task Edit_RejectsDuplicateNameOrInvalidHexWithoutSaving(string name, string hex, HttpStatusCode expected)
+    {
+        var client = await ClientAsync();
+        var filament = await FilamentAsync(client);
+        var black = filament.Variants.Single();
+        var response = await client.PutAsJsonAsync($"/api/v1/filaments/{filament.Id}", new EditFilamentRequest
+        {
+            VendorId = filament.VendorId,
+            Material = filament.Material,
+            MaterialType = filament.MaterialType,
+            VariantPrices = [new(black.Id, null, ColorName: name, ColorHex: hex)],
+            NewVariants = [new() { ColorName = "Blue", ColorHex = "#0000ff" }],
+        });
+
+        response.StatusCode.Should().Be(expected);
+        (await ReloadAsync(client, filament.Id)).Variants.Should().ContainSingle(v =>
+            v.Id == black.Id && v.ColorName == "Black" && v.ColorHex == "#000000");
+    }
+
+    [Fact]
     public async Task Edit_BlankVariantColour_Returns400()
     {
         var client = await ClientAsync();

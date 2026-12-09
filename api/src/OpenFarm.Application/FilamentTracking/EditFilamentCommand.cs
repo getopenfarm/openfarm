@@ -17,8 +17,9 @@ public sealed record EditFilamentCommand(
     decimal? LowStockGrams = null, bool UpdateLowStock = false,
     int? LowStockDays = null, bool UpdateLowStockDays = false);
 
-/// <summary>A colour's own price and low-stock thresholds; a listed colour gets every value, null clearing it.</summary>
-public sealed record FilamentVariantPriceInput(Guid VariantId, decimal? PricePerKg, decimal? LowStockGrams = null, int? LowStockDays = null);
+/// <summary>Replaces a variant's price and thresholds. A supplied color name or hex replaces its current value.</summary>
+public sealed record FilamentVariantPriceInput(Guid VariantId, decimal? PricePerKg, decimal? LowStockGrams = null,
+    int? LowStockDays = null, string? ColorName = null, string? ColorHex = null);
 
 /// <summary>
 /// PUT /api/v1/filaments/{id} — updates vendor/material/type, adds colour variants and replaces profile
@@ -43,15 +44,27 @@ public sealed class EditFilamentCommandHandler(IFilamentRepository filaments, IV
             throw new ArgumentOutOfRangeException(nameof(command), "Low stock threshold must be non-negative.");
         if (OutOfRange(command.LowStockDays) || prices.Any(p => OutOfRange(p.LowStockDays)) || command.NewVariants.Any(v => OutOfRange(v.LowStockDays)))
             throw new ArgumentOutOfRangeException(nameof(command), $"Low stock days must be 0 to {Filament.MaxLowStockDays}.");
-        foreach (var price in prices)
-            if (!filament.Variants.Any(v => v.Id == price.VariantId))
-                throw new FilamentVariantNotFoundException(price.VariantId);
+        var variantsById = filament.Variants.ToDictionary(v => v.Id);
+        var updates = prices.ToDictionary(p => p.VariantId);
+        foreach (var id in updates.Keys)
+            if (!variantsById.ContainsKey(id))
+                throw new FilamentVariantNotFoundException(id);
+
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var variant in filament.Variants)
+        {
+            var name = updates.GetValueOrDefault(variant.Id)?.ColorName?.Trim() ?? variant.ColorName;
+            if (!names.Add(name))
+                throw new DuplicateFilamentVariantColorException(filament.Id, name);
+        }
+
         if (command.UpdatePrice) filament.SetPricePerKg(command.PricePerKg);
         if (command.UpdateLowStock) filament.SetLowStockGrams(command.LowStockGrams);
         if (command.UpdateLowStockDays) filament.SetLowStockDays(command.LowStockDays);
         foreach (var price in prices)
         {
-            var listed = filament.Variants.Single(v => v.Id == price.VariantId);
+            var listed = variantsById[price.VariantId];
+            listed.UpdateColor(price.ColorName, price.ColorHex);
             listed.SetPricePerKg(price.PricePerKg);
             listed.SetLowStockGrams(price.LowStockGrams);
             listed.SetLowStockDays(price.LowStockDays);
