@@ -2671,6 +2671,10 @@ export interface FilamentVariantPriceInput {
   lowStockGrams?: number | null;
   /** @nullable */
   lowStockDays?: number | null;
+  /** @nullable */
+  colorName?: string | null;
+  /** @nullable */
+  colorHex?: string | null;
 }
 
 export interface EditFilamentRequest {

@@ -169,17 +169,22 @@ describe('VariantDialog', () => {
     expect(screen.getByLabelText('P1S · 0.4 mm profile')).toHaveValue('');
   });
 
+  it('prefills the native picker for a saved hex without its hash prefix', () => {
+    renderDialog({ variant: { ...SAVED_BLACK, colorHex: 'AABBCC' } });
+    expect(screen.getByLabelText('Hex color')).toHaveValue('#aabbcc');
+    expect(screen.getByLabelText('Choose color')).toHaveValue('#aabbcc');
+  });
+
   it('saves a price and a profile override keyed to the variant ID', async () => {
     const user = userEvent.setup();
     const { onSave } = renderDialog({ variant: SAVED_BLACK });
 
     const price = screen.getByLabelText('Price per kg');
     expect(price).toHaveAttribute('placeholder', 'Default: USD 25.50');
-    // Saved variants keep their name and color.
-    expect(screen.queryByLabelText('Name')).not.toBeInTheDocument();
-    expect(
-      screen.queryByText('Name and color are fixed once saved.'),
-    ).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Name')).toHaveValue(SAVED_BLACK.colorName);
+    expect(screen.getByLabelText('Hex color')).toHaveValue(
+      SAVED_BLACK.colorHex,
+    );
     expect(
       screen.getByRole('option', { name: 'Use default profile' }),
     ).toBeInTheDocument();

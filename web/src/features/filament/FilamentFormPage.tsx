@@ -782,17 +782,29 @@ function EditFilamentForm({
             colorName: variant.colorName,
             colorHex: variant.colorHex,
           })),
-        // Each listed variant gets every value, so the days threshold is always sent with the rest.
         variantPrices: values.variants
           .filter((variant): variant is typeof variant & { id: string } =>
             Boolean(variant.id),
           )
-          .map((variant) => ({
-            variantId: variant.id,
-            pricePerKg: variant.pricePerKg,
-            lowStockGrams: variant.lowStockGrams,
-            lowStockDays: variant.lowStockDays,
-          })),
+          .map((variant) => {
+            const saved = form.formState.defaultValues?.variants?.find(
+              (row) => row?.id === variant.id,
+            );
+            return {
+              variantId: variant.id,
+              pricePerKg: variant.pricePerKg,
+              lowStockGrams: variant.lowStockGrams,
+              lowStockDays: variant.lowStockDays,
+              colorName:
+                variant.colorName !== saved?.colorName
+                  ? variant.colorName
+                  : undefined,
+              colorHex:
+                variant.colorHex !== saved?.colorHex
+                  ? variant.colorHex
+                  : undefined,
+            };
+          }),
         // Full replace: always send the whole current list, or the server wipes assignments.
         profileAssignments: values.profileAssignments,
       },

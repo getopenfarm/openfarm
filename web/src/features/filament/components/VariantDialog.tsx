@@ -21,6 +21,7 @@ import { ProfilePickerCombobox } from '@/features/profiles/components/ProfilePic
 import { useCurrency } from '@/features/settings/generalSettings';
 import { UnitInput } from '@/features/spools/components/UnitInput';
 import type { FilamentProfileAssignmentInput } from '@/lib/api/generated/endpoints.schemas';
+import { normalizeCustomColor } from '@/lib/color';
 import { formatCost, formatWeight } from '@/lib/formatUnits';
 import { NAMED_COLOR_SWATCHES } from '../lib/colorSwatches';
 import {
@@ -36,7 +37,6 @@ import {
 } from './useAssignmentRows';
 
 export interface FilamentVariantDraft {
-  /** Set once saved; a saved variant's name and color are fixed. */
   id?: string;
   colorName: string;
   colorHex: string;
@@ -121,10 +121,7 @@ export function VariantDialog({
     );
   }, [open]);
 
-  const isSaved = Boolean(draft.id);
-  const colorInvalid = !isSaved && !colorValid;
-  const nameDuplicate =
-    !isSaved && existingNames.includes(draft.colorName.trim());
+  const nameDuplicate = existingNames.includes(draft.colorName.trim());
   const priceInvalid = draft.pricePerKg != null && draft.pricePerKg < 0;
   const lowStockInvalid =
     draft.lowStockGrams != null && draft.lowStockGrams < 0;
@@ -138,7 +135,7 @@ export function VariantDialog({
   const canSave =
     draft.colorName.trim().length > 0 &&
     !nameDuplicate &&
-    !colorInvalid &&
+    colorValid &&
     !priceInvalid &&
     !lowStockInvalid &&
     !lowStockDaysInvalid;
@@ -189,9 +186,7 @@ export function VariantDialog({
         {variant && <Swatch colorHex={variant.colorHex} size="md" />}
         {variant ? `Edit ${variant.colorName}` : 'Add variant'}
       </DialogTitle>
-      {!isSaved && (
-        <DialogDescription>Color of this filament.</DialogDescription>
-      )}
+      <DialogDescription>Color of this filament.</DialogDescription>
     </>
   );
 
@@ -219,54 +214,51 @@ export function VariantDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogScrollableContent
         className="sm:max-w-lg"
-        {...(isSaved ? { 'aria-describedby': undefined } : {})}
         header={header}
         footer={footer}
       >
         <form id="variant-dialog-form" onSubmit={handleSubmit} noValidate>
           <FieldGroup className="gap-6">
-            {!isSaved && (
-              <FieldGroup className="grid gap-4 sm:grid-cols-2">
-                <Field data-invalid={nameDuplicate || undefined}>
-                  <FieldLabel htmlFor="variant-color-name">Name</FieldLabel>
-                  <Input
-                    id="variant-color-name"
-                    value={draft.colorName}
-                    aria-invalid={nameDuplicate || undefined}
-                    aria-describedby={
-                      nameDuplicate ? 'variant-name-error' : undefined
-                    }
-                    onChange={(event) => {
-                      setNameEdited(true);
-                      setDraft((prev) => ({
-                        ...prev,
-                        colorName: event.target.value,
-                      }));
-                    }}
-                    placeholder="e.g. Black"
-                  />
-                  {nameDuplicate && (
-                    <FieldError id="variant-name-error">
-                      A variant with this name already exists.
-                    </FieldError>
-                  )}
-                </Field>
-
-                <ColorPicker
-                  value={draft.colorHex}
-                  presets={NAMED_COLOR_SWATCHES}
-                  onValidityChange={setColorValid}
-                  onChange={(colorHex, preset) =>
+            <FieldGroup className="grid gap-4 sm:grid-cols-2">
+              <Field data-invalid={nameDuplicate || undefined}>
+                <FieldLabel htmlFor="variant-color-name">Name</FieldLabel>
+                <Input
+                  id="variant-color-name"
+                  value={draft.colorName}
+                  aria-invalid={nameDuplicate || undefined}
+                  aria-describedby={
+                    nameDuplicate ? 'variant-name-error' : undefined
+                  }
+                  onChange={(event) => {
+                    setNameEdited(true);
                     setDraft((prev) => ({
                       ...prev,
-                      colorHex,
-                      colorName:
-                        preset && !nameEdited ? preset.name : prev.colorName,
-                    }))
-                  }
+                      colorName: event.target.value,
+                    }));
+                  }}
+                  placeholder="e.g. Black"
                 />
-              </FieldGroup>
-            )}
+                {nameDuplicate && (
+                  <FieldError id="variant-name-error">
+                    A variant with this name already exists.
+                  </FieldError>
+                )}
+              </Field>
+
+              <ColorPicker
+                value={normalizeCustomColor(draft.colorHex) ?? draft.colorHex}
+                presets={NAMED_COLOR_SWATCHES}
+                onValidityChange={setColorValid}
+                onChange={(colorHex, preset) =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    colorHex,
+                    colorName:
+                      preset && !nameEdited ? preset.name : prev.colorName,
+                  }))
+                }
+              />
+            </FieldGroup>
 
             <FieldGroup className="gap-4">
               <Field data-invalid={priceInvalid || undefined}>
